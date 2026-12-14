@@ -1,4 +1,5 @@
 use crate::config::{is_installed_edition, save_config};
+use crate::orb::spawn_orb_hover_task;
 use crate::state::AppState;
 use crate::tray::{init_tray, reset_tray_sig, TRAY_ID};
 use crate::{
@@ -216,6 +217,7 @@ fn recover_after_install_failure(app: &AppHandle, state: &Arc<AppState>) {
     }
 
     sync_side_effects_and_emit(app);
+    spawn_orb_hover_task(app.clone());
     restart_watcher(app);
 }
 

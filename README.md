@@ -1,4 +1,4 @@
-# EnvGuard v0.1.1 (Tauri 2)
+# EnvGuard v0.1.2 (Tauri 2)
 
 Laravel `.env` 环境监控与安全切换桌面工具（基于 **Tauri 2 + Rust + React 19 + TypeScript + Tailwind CSS v4** 构建）。
 
@@ -27,7 +27,7 @@ Laravel `.env` 环境监控与安全切换桌面工具（基于 **Tauri 2 + Rust
 - **多字段只读危险混配预警**：在不修改其它字段的前提下，自动只读扫描 `DB_HOST`、`DB_PORT`、`APP_ENV`、`APP_DEBUG`，当检测到“开发库名 + 远程/公网 `DB_HOST`”、“生产库名 + `APP_DEBUG=true`”或 `APP_ENV` 冲突时主动发出高危预警。
 - **开机自启动与全局快捷键**：支持随 Windows 登录自动启动，支持自定义全局快捷键（默认 `Alt+Shift+E`）随时一键呼出主面板或收起为悬浮球。
 - **便携单文件 + NSIS 中文安装向导双形态**：既可绿色免安装单文件运行，也可使用简体中文 NSIS 安装程序（安装版自动将数据隔离在 `%APPDATA%\EnvGuard`，升级卸载不丢配置与备份）。
-- **签名自动更新**：内置 `tauri-plugin-updater`（Ed25519 签名校验 + GitHub Releases `latest.json`）；启动静默检查（可在设置中开关）与手动一键检查。NSIS 安装版支持应用内进度条下载并自动安装重启，绿色便携版展示更新日志并一键跳转 GitHub Release 页面手动替换。
+- **签名自动更新**：内置 `tauri-plugin-updater`（Ed25519 + `requireSignedVersion` 签名版本强校验 + GitHub Releases `latest.json`）；启动静默检查（可在设置中开关）与手动一键检查。NSIS 安装版支持应用内进度条下载并自动安装重启，绿色便携版展示更新日志并一键跳转 GitHub Release 页面手动替换。
 - **WSL 自动执行 `php artisan config:clear`**：识别到 `\\wsl.localhost\<distro>\...` 或 `\\wsl$\<distro>\...` 路径时，自动通过 `wsl.exe -d <distro> --cd <linux_path> --exec php artisan config:clear` 无黑框执行；检测到 `bootstrap/cache/config.php` 时提供一键“立即清除”按钮。
 
 ### 3. 现代交互与多屏悬浮球 / 动态托盘

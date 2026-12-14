@@ -133,9 +133,42 @@ jobs:
             $encodedSetup = [System.Uri]::EscapeDataString($setupName)
             $downloadUrl = "https://github.com/$($env:REPO_FULL)/releases/download/$encodedRef/$encodedSetup"
 
+            # Extract release notes for this version from CHANGELOG.md, falling back to git commits
+            $releaseNotes = ""
+            if (Test-Path "CHANGELOG.md") {
+              $changelog = Get-Content -Raw -Path "CHANGELOG.md"
+              $verEscaped = [regex]::Escape($pkgVersion)
+              $sectionMatch = [regex]::Match(
+                $changelog,
+                "(?ms)^##\s+\[?v?$verEscaped(?:\]|\s|$)[^\r\n]*\r?\n(.*?)(?=^##\s+|\z)"
+              )
+              if ($sectionMatch.Success) {
+                $releaseNotes = $sectionMatch.Groups[1].Value.Trim()
+              }
+            }
+            if ([string]::IsNullOrWhiteSpace($releaseNotes)) {
+              $PSNativeCommandUseErrorActionPreference = $false
+              $prevTag = (git describe --tags --abbrev=0 "$($env:REF_NAME)^" 2>$null)
+              $hasPrev = ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($prevTag))
+              if ($hasPrev) {
+                $commits = @(git log "$($prevTag.Trim())..HEAD" --pretty=format:"- %s" -n 20 2>$null)
+              } else {
+                $commits = @(git log -n 10 --pretty=format:"- %s" 2>$null)
+              }
+              $PSNativeCommandUseErrorActionPreference = $true
+              if ($commits.Count -gt 0) {
+                $releaseNotes = ($commits -join "`n").Trim()
+              }
+            }
+            if ([string]::IsNullOrWhiteSpace($releaseNotes)) {
+              $releaseNotes = "EnvGuard v$pkgVersion — 详见 GitHub Release 更新日志。"
+            }
+
+            $releaseNotes | Set-Content -Path "release-notes.md" -Encoding utf8NoBOM
+
             $manifest = [ordered]@{
               version   = $pkgVersion
-              notes     = "EnvGuard v$pkgVersion — 详见 GitHub Release 更新日志。"
+              notes     = $releaseNotes
               pub_date  = $pubDate
               platforms = [ordered]@{
                 "windows-x86_64" = [ordered]@{
@@ -177,7 +210,12 @@ jobs:
           if ($exists) {
             gh release upload "$env:RELEASE_TAG" $files --clobber
           } else {
-            $createArgs = @("release", "create", $env:RELEASE_TAG) + $files + @("--title", $env:RELEASE_TAG, "--generate-notes")
+            $createArgs = @("release", "create", $env:RELEASE_TAG) + $files + @("--title", $env:RELEASE_TAG)
+            if ((Test-Path "release-notes.md") -and -not [string]::IsNullOrWhiteSpace((Get-Content -Raw -Path "release-notes.md"))) {
+              $createArgs += @("--notes-file", "release-notes.md")
+            } else {
+              $createArgs += "--generate-notes"
+            }
             if ($isPrerelease) {
               $createArgs += "--prerelease"
             }

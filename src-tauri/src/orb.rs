@@ -213,10 +213,26 @@ pub(crate) fn toggle_panel_visibility(app: &AppHandle) {
     }
 }
 
+static ORB_HOVER_ALIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+struct OrbHoverAliveGuard;
+
+impl Drop for OrbHoverAliveGuard {
+    fn drop(&mut self) {
+        ORB_HOVER_ALIVE.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Drives edge-dock hover peek AND self-heals orb visibility/TOPMOST/bounds while collapsed.
 /// Sleeps with zero CPU wakeups whenever the main panel is visible or hidden to tray.
+/// Idempotent: calling again while already running is a no-op; revives cleanly if previously exited.
 pub(crate) fn spawn_orb_hover_task(app: AppHandle) {
+    if ORB_HOVER_ALIVE.swap(true, Ordering::SeqCst) {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
+        let _alive_guard = OrbHoverAliveGuard;
         let notify = Arc::clone(&app.state::<Arc<AppState>>().orb_hover_notify);
         let watchdog_interval = Duration::from_millis(1500);
         let mut last_watchdog = Instant::now();
