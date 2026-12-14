@@ -7,7 +7,7 @@ use crate::win_native::screen_alert::ScreenAlertController;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, Mutex as AsyncMutex, Notify};
 
@@ -30,6 +30,7 @@ pub struct EnvSnapshot {
     pub watch_mode: String,
     pub busy: bool,
     pub collapsed: bool,
+    pub main_visible: bool,
     pub alert_muted: bool,
     pub alert_active: bool,
     pub alert_border_enabled: bool,
@@ -153,6 +154,7 @@ pub(crate) struct InnerState {
     pub backup_count: usize,
     pub busy: bool,
     pub collapsed: bool,
+    pub main_visible: bool,
     pub alert_muted: bool,
     pub prod_cache_sticky: bool,
     pub shortcut_active: bool,
@@ -205,6 +207,8 @@ pub struct AppState {
     pub(crate) inner: Mutex<InnerState>,
     pub(crate) config_io_lock: Mutex<()>,
     pub(crate) write_lock: AsyncMutex<()>,
+    pub(crate) orb_lifecycle_lock: AsyncMutex<()>,
+    pub(crate) orb_gen: AtomicU64,
     pub(crate) alert: ScreenAlertController,
     pub(crate) orb_hover_notify: Arc<Notify>,
     pub(crate) exiting: AtomicBool,
@@ -250,6 +254,7 @@ impl AppState {
                 backup_count: initial_backup_count,
                 busy: false,
                 collapsed: false,
+                main_visible: true,
                 alert_muted,
                 prod_cache_sticky: false,
                 shortcut_active: false,
@@ -267,6 +272,8 @@ impl AppState {
                 watcher_force_tx: None,
             }),
             write_lock: AsyncMutex::new(()),
+            orb_lifecycle_lock: AsyncMutex::new(()),
+            orb_gen: AtomicU64::new(0),
             config_io_lock: Mutex::new(()),
             alert: ScreenAlertController::new(),
             orb_hover_notify: Arc::new(Notify::new()),
@@ -302,6 +309,7 @@ impl AppState {
                 watch_mode: "poll".to_string(),
                 busy: guard.busy,
                 collapsed: guard.collapsed,
+                main_visible: guard.main_visible,
                 alert_muted: guard.alert_muted,
                 alert_active: self.alert.is_visible(),
                 alert_border_enabled: true,
@@ -404,6 +412,7 @@ impl AppState {
             },
             busy: guard.busy,
             collapsed: guard.collapsed,
+            main_visible: guard.main_visible,
             alert_muted: guard.alert_muted,
             alert_active: self.alert.is_visible(),
             alert_border_enabled: cfg.alert_border_enabled,
@@ -467,6 +476,7 @@ mod tests {
             backup_count: 0,
             busy: false,
             collapsed: false,
+            main_visible: true,
             alert_muted,
             prod_cache_sticky: false,
             shortcut_active: false,

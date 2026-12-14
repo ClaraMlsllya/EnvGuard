@@ -19,7 +19,8 @@ use crate::env_io::backup_folder_for_project;
 use crate::evaluator::EnvLevel;
 use crate::log::{log_poll_error, log_post, log_switch};
 use crate::orb::{
-    do_collapse_to_orb, do_expand_from_orb, spawn_orb_hover_task, toggle_panel_visibility,
+    do_collapse_to_orb, do_expand_from_orb, do_hide_to_tray, spawn_orb_hover_task,
+    toggle_panel_visibility,
 };
 use crate::runner::{build_commands, run_post_commands};
 use crate::state::{AppState, ToastPayload};
@@ -317,6 +318,7 @@ pub(crate) fn do_exit_app(app: &AppHandle) {
     if state.exiting.swap(true, Ordering::SeqCst) {
         return;
     }
+    state.orb_gen.fetch_add(1, Ordering::SeqCst);
     state.wake_orb_hover();
 
     // Abort background watcher
@@ -706,8 +708,7 @@ pub fn run() {
                         .unwrap_or_else(|| "exit".to_string());
                     api.prevent_close();
                     if close_action == "minimize" {
-                        let _ = window.hide();
-                        sync_side_effects_and_emit(app);
+                        do_hide_to_tray(app);
                     } else {
                         do_exit_app(app);
                     }

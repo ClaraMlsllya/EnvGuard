@@ -1,4 +1,4 @@
-# EnvGuard v0.1.3 (Tauri 2)
+# EnvGuard v0.1.4 (Tauri 2)
 
 Laravel `.env` 环境监控与安全切换桌面工具（基于 **Tauri 2 + Rust + React 19 + TypeScript + Tailwind CSS v4** 构建）。
 

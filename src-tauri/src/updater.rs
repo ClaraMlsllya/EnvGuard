@@ -1,5 +1,5 @@
 use crate::config::{is_installed_edition, save_config};
-use crate::orb::spawn_orb_hover_task;
+use crate::orb::{do_expand_from_orb, spawn_orb_hover_task};
 use crate::state::AppState;
 use crate::tray::{init_tray, reset_tray_sig, TRAY_ID};
 use crate::{
@@ -205,17 +205,7 @@ fn recover_after_install_failure(app: &AppHandle, state: &Arc<AppState>) {
         let _ = init_tray(app);
     }
 
-    {
-        let mut g = state.inner.lock().unwrap();
-        g.collapsed = false;
-    }
-
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.unminimize();
-        let _ = main_win.show();
-        let _ = main_win.set_focus();
-    }
-
+    do_expand_from_orb(app);
     sync_side_effects_and_emit(app);
     spawn_orb_hover_task(app.clone());
     restart_watcher(app);
@@ -330,6 +320,7 @@ pub async fn cmd_install_update(
     if state.exiting.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
+    state.orb_gen.fetch_add(1, Ordering::SeqCst);
 
     // Do NOT call `state.wake_orb_hover()` before `update.install()` — if `ShellExecuteW`
     // fails, the orb hover task remains alive; on success Windows exits the process directly.

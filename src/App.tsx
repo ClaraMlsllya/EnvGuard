@@ -50,6 +50,7 @@ export function App() {
   const [updateProgress, setUpdateProgress] =
     useState<UpdateProgressPayload | null>(null);
   const [updateError, setUpdateError] = useState("");
+  const [pageHidden, setPageHidden] = useState(() => document.hidden);
   const toastTimer = useRef<number | null>(null);
 
   const showToast = useCallback((text: string, kind: ToastPayload["kind"] = "info") => {
@@ -112,8 +113,14 @@ export function App() {
       }
     );
 
+    const onVisibilityChange = () => {
+      setPageHidden(document.hidden);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     return () => {
       disposed = true;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       void unlistenState.then((fn) => fn());
       void unlistenToast.then((fn) => fn());
       void unlistenUpdate.then((fn) => fn());
@@ -326,10 +333,14 @@ export function App() {
         : "radial-gradient(ellipse 90% 55% at 50% 0%, rgba(144, 164, 174, 0.14), transparent 72%)";
 
   const rootBg = isProd ? "bg-[#190C0E]" : "bg-[#121417]";
+  const animationsPaused =
+    pageHidden || snapshot.collapsed || !snapshot.main_visible;
 
   return (
     <div
-      className={`relative w-full h-full flex flex-col ${rootBg} text-white overflow-hidden transition-colors duration-300`}
+      className={`relative w-full h-full flex flex-col ${rootBg} text-white overflow-hidden transition-colors duration-300 ${
+        animationsPaused ? "animations-paused" : ""
+      }`}
       style={{ backgroundImage: ambientBg }}
     >
       {/* Top Hazard Stripe in Production */}

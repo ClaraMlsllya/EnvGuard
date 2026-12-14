@@ -25,6 +25,7 @@ export interface EnvSnapshot {
   watch_mode: string;
   busy: boolean;
   collapsed: boolean;
+  main_visible: boolean;
   alert_muted: boolean;
   alert_active: boolean;
   alert_border_enabled: boolean;

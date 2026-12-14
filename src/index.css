@@ -43,21 +43,33 @@
   background: rgba(255, 255, 255, 0.25);
 }
 
-/* Production smooth breathing glow on main card */
-@keyframes prod-border-glow {
+/* Production smooth breathing glow on main card (pure GPU-composited opacity, zero box-shadow repaint) */
+@keyframes prod-glow-opacity {
   0%,
   100% {
-    box-shadow: 0 0 0 1px rgba(255, 77, 77, 0.45), 0 0 22px -6px rgba(255, 45, 45, 0.35);
-    border-color: rgba(255, 77, 77, 0.55);
+    opacity: 0.12;
   }
   50% {
-    box-shadow: 0 0 0 1.5px rgba(255, 23, 68, 0.9), 0 0 32px -4px rgba(255, 23, 68, 0.65);
-    border-color: rgba(255, 23, 68, 0.95);
+    opacity: 0.92;
   }
 }
 
 .prod-card-pulse {
-  animation: prod-border-glow 2s ease-in-out infinite;
+  position: relative;
+  border-color: rgba(255, 77, 77, 0.56);
+  box-shadow: 0 0 0 1px rgba(255, 77, 77, 0.35), 0 0 22px -6px rgba(255, 45, 45, 0.32);
+}
+
+.prod-card-pulse::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  border: 1.5px solid rgba(255, 23, 68, 0.92);
+  box-shadow: 0 0 28px -4px rgba(255, 23, 68, 0.55);
+  will-change: opacity;
+  animation: prod-glow-opacity 2.4s ease-in-out infinite;
 }
 
 /* Hazard stripe bar for production mode */
@@ -112,7 +124,8 @@
 }
 
 .orb-radar-ring {
-  animation: orb-radar 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform, opacity;
+  animation: orb-radar 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 /* Subtle breathing dot for status indicator */
@@ -129,5 +142,14 @@
 }
 
 .orb-dot-breathe {
-  animation: dot-breathe 2.4s ease-in-out infinite;
+  will-change: transform, opacity;
+  animation: dot-breathe 2.6s ease-in-out infinite;
+}
+
+/* Pause all decorative infinite animations whenever window is hidden/collapsed/occluded */
+.animations-paused .prod-card-pulse::before,
+.animations-paused .orb-radar-ring,
+.animations-paused .orb-dot-breathe,
+.animations-paused .animate-pulse {
+  animation-play-state: paused !important;
 }

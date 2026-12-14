@@ -7,13 +7,30 @@ use crate::win_native::monitor::{
     is_cursor_in_dock_hover, monitor_work_area_for_point, panel_position_near_orb,
     set_window_pos_topmost,
 };
-use crate::{sync_side_effects_and_emit, trigger_watcher_refresh};
+use crate::{emit_toast, sync_side_effects_and_emit, trigger_watcher_refresh};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 
 const ORB_LOGICAL_SIZE: f64 = 76.0;
+
+fn create_orb_window(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::new(app, "orb", WebviewUrl::App("orb.html".into()))
+        .title("EnvGuard Orb")
+        .inner_size(ORB_LOGICAL_SIZE, ORB_LOGICAL_SIZE)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .visible(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .build()
+}
 
 pub(crate) fn orb_physical_size(app: &AppHandle) -> (i32, i32) {
     if let Some(orb_win) = app.get_webview_window("orb") {
@@ -23,6 +40,12 @@ pub(crate) fn orb_physical_size(app: &AppHandle) -> (i32, i32) {
             }
         }
         if let Ok(scale) = orb_win.scale_factor() {
+            let s = (ORB_LOGICAL_SIZE * scale).round() as i32;
+            return (s, s);
+        }
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let Ok(scale) = main_win.scale_factor() {
             let s = (ORB_LOGICAL_SIZE * scale).round() as i32;
             return (s, s);
         }
@@ -90,8 +113,199 @@ fn ensure_orb_visible_and_positioned(app: &AppHandle, state: &AppState, peek: bo
     set_orb_physical_position(app, ox, oy);
 }
 
+fn schedule_orb_reconcile(app: &AppHandle) {
+    let app_async = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let st = app_async.state::<Arc<AppState>>();
+        let _lifecycle = st.orb_lifecycle_lock.lock().await;
+
+        loop {
+            if st.exiting.load(Ordering::SeqCst) {
+                return;
+            }
+
+            let (gen, collapsed, main_visible, orb_pos, topmost, dock_edge) = {
+                let g = st.inner.lock().unwrap();
+                (
+                    st.orb_gen.load(Ordering::SeqCst),
+                    g.collapsed,
+                    g.main_visible,
+                    g.orb.pos,
+                    g.config.as_ref().map(|c| c.window.topmost).unwrap_or(true),
+                    g.orb.dock_edge.clone(),
+                )
+            };
+
+            if collapsed {
+                if let Some(main_win) = app_async.get_webview_window("main") {
+                    let _ = main_win.hide();
+                }
+                sync_side_effects_and_emit(&app_async);
+
+                let orb_win = if let Some(existing) = app_async.get_webview_window("orb") {
+                    existing
+                } else {
+                    let app_build = app_async.clone();
+                    match tokio::task::spawn_blocking(move || create_orb_window(&app_build)).await {
+                        Ok(Ok(win)) => win,
+                        _ => {
+                            let reverted = {
+                                let mut g = st.inner.lock().unwrap();
+                                if !st.exiting.load(Ordering::SeqCst)
+                                    && st.orb_gen.load(Ordering::SeqCst) == gen
+                                {
+                                    st.orb_gen.fetch_add(1, Ordering::SeqCst);
+                                    g.collapsed = false;
+                                    g.main_visible = true;
+                                    true
+                                } else {
+                                    false
+                                }
+                            };
+                            if reverted {
+                                emit_toast(
+                                    &app_async,
+                                    "创建悬浮球窗口失败，已恢复主面板",
+                                    "warning",
+                                );
+                            }
+                            continue;
+                        }
+                    }
+                };
+
+                if st.exiting.load(Ordering::SeqCst) || st.orb_gen.load(Ordering::SeqCst) != gen {
+                    continue;
+                }
+
+                let (pre_x, pre_y) = compute_orb_display_pos(&app_async, &st, false);
+                let _ = orb_win.set_always_on_top(true);
+                let _ = orb_win.set_position(PhysicalPosition::new(pre_x, pre_y));
+                let _ = orb_win.unminimize();
+                if orb_win.show().is_err() {
+                    let _ = tokio::task::spawn_blocking(move || orb_win.destroy()).await;
+                    let reverted = {
+                        let mut g = st.inner.lock().unwrap();
+                        if !st.exiting.load(Ordering::SeqCst)
+                            && st.orb_gen.load(Ordering::SeqCst) == gen
+                        {
+                            st.orb_gen.fetch_add(1, Ordering::SeqCst);
+                            g.collapsed = false;
+                            g.main_visible = true;
+                            true
+                        } else {
+                            false
+                        }
+                    };
+                    if reverted {
+                        emit_toast(&app_async, "显示悬浮球窗口失败，已恢复主面板", "warning");
+                    }
+                    continue;
+                }
+
+                ensure_orb_visible_and_positioned(&app_async, &st, false);
+                st.wake_orb_hover();
+                let _ = app_async.emit(
+                    "orb-dock-changed",
+                    OrbDockPayload {
+                        dock_edge,
+                        peeked: false,
+                    },
+                );
+                sync_side_effects_and_emit(&app_async);
+
+                if st.orb_gen.load(Ordering::SeqCst) != gen {
+                    continue;
+                }
+
+                // One-shot async post-show realignment serialized under `orb_lifecycle_lock`.
+                let app_realign = app_async.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    let st2 = app_realign.state::<Arc<AppState>>();
+                    let _guard = st2.orb_lifecycle_lock.lock().await;
+                    let peek = {
+                        let g = st2.inner.lock().unwrap();
+                        if st2.exiting.load(Ordering::SeqCst)
+                            || st2.orb_gen.load(Ordering::SeqCst) != gen
+                            || !g.collapsed
+                            || g.orb.dragging
+                        {
+                            return;
+                        }
+                        g.orb.peeked
+                    };
+                    ensure_orb_visible_and_positioned(&app_realign, &st2, peek);
+                });
+                return;
+            } else {
+                let (win_w, win_h) = orb_physical_size(&app_async);
+                if let Some(orb_win) = app_async.get_webview_window("orb") {
+                    let _ = orb_win.hide();
+                }
+
+                if main_visible {
+                    if let Some(main_win) = app_async.get_webview_window("main") {
+                        if let Some((ox, oy)) = orb_pos {
+                            if let Ok(size) = main_win.outer_size() {
+                                let (px, py) = panel_position_near_orb(
+                                    ox,
+                                    oy,
+                                    win_w,
+                                    win_h,
+                                    size.width as i32,
+                                    size.height as i32,
+                                );
+                                let _ = main_win.set_position(PhysicalPosition::new(px, py));
+                            }
+                        }
+                        let _ = main_win.set_always_on_top(topmost);
+                        let _ = main_win.unminimize();
+                        let _ = main_win.show();
+                        let _ = main_win.set_focus();
+                    }
+                    sync_side_effects_and_emit(&app_async);
+                    trigger_watcher_refresh(&app_async);
+                } else {
+                    if let Some(main_win) = app_async.get_webview_window("main") {
+                        let _ = main_win.hide();
+                    }
+                    sync_side_effects_and_emit(&app_async);
+                }
+
+                if st.orb_gen.load(Ordering::SeqCst) != gen {
+                    continue;
+                }
+
+                // Destroy on-demand orb shortly after IPC returns to release its ~30MB renderer process.
+                if app_async.get_webview_window("orb").is_some() {
+                    let app_destroy = app_async.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(80)).await;
+                        let st2 = app_destroy.state::<Arc<AppState>>();
+                        let _guard = st2.orb_lifecycle_lock.lock().await;
+                        if st2.exiting.load(Ordering::SeqCst)
+                            || st2.orb_gen.load(Ordering::SeqCst) != gen
+                        {
+                            return;
+                        }
+                        if let Some(orb_win) = app_destroy.get_webview_window("orb") {
+                            let _ = tokio::task::spawn_blocking(move || orb_win.destroy()).await;
+                        }
+                    });
+                }
+                return;
+            }
+        }
+    });
+}
+
 pub(crate) fn do_collapse_to_orb(app: &AppHandle) {
     let state = app.state::<Arc<AppState>>();
+    if state.exiting.load(Ordering::SeqCst) {
+        return;
+    }
+
     let main_rect = app.get_webview_window("main").and_then(|main_win| {
         let pos = main_win.outer_position().ok()?;
         let size = main_win.outer_size().ok()?;
@@ -101,6 +315,10 @@ pub(crate) fn do_collapse_to_orb(app: &AppHandle) {
     let (init_w, init_h) = orb_physical_size(app);
     {
         let mut g = state.inner.lock().unwrap();
+        if state.exiting.load(Ordering::SeqCst) {
+            return;
+        }
+        state.orb_gen.fetch_add(1, Ordering::SeqCst);
         if g.orb.pos.is_none() {
             if let Some((mx, my, mw, mh)) = main_rect {
                 let cx = mx + (mw - init_w) / 2;
@@ -109,104 +327,60 @@ pub(crate) fn do_collapse_to_orb(app: &AppHandle) {
             }
         }
         g.collapsed = true;
+        g.main_visible = false;
         g.orb.peeked = false;
         g.orb.dragging = false;
         g.orb.wait_hover_leave = false;
     }
 
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.hide();
-    }
-
-    let (pre_x, pre_y) = compute_orb_display_pos(app, &state, false);
-    if let Some(orb_win) = app.get_webview_window("orb") {
-        let _ = orb_win.set_always_on_top(true);
-        let _ = orb_win.set_position(PhysicalPosition::new(pre_x, pre_y));
-        let _ = orb_win.unminimize();
-        let _ = orb_win.show();
-    }
-
-    // Re-measure `outer_size()` AFTER `show()` so Windows `SM_CXMINTRACK` width expansion
-    // never pushes a right-docked orb off the right edge of the monitor.
-    ensure_orb_visible_and_positioned(app, &state, false);
-
-    // One-shot async post-show realignment in case DWM/WebView2 settles window bounds after show.
-    let app_realign = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(60)).await;
-        let st = app_realign.state::<Arc<AppState>>();
-        let should_align = {
-            let g = st.inner.lock().unwrap();
-            !st.exiting.load(Ordering::Relaxed) && g.collapsed && !g.orb.dragging
-        };
-        if should_align {
-            let peek = st.inner.lock().unwrap().orb.peeked;
-            ensure_orb_visible_and_positioned(&app_realign, &st, peek);
-        }
-    });
-
-    let dock_edge = state.inner.lock().unwrap().orb.dock_edge.clone();
-    state.wake_orb_hover();
-    let _ = app.emit(
-        "orb-dock-changed",
-        OrbDockPayload {
-            dock_edge,
-            peeked: false,
-        },
-    );
-    sync_side_effects_and_emit(app);
+    schedule_orb_reconcile(app);
 }
 
 pub(crate) fn do_expand_from_orb(app: &AppHandle) {
     let state = app.state::<Arc<AppState>>();
-    let (win_w, win_h) = orb_physical_size(app);
-    let (orb_pos, topmost) = {
+    {
         let mut g = state.inner.lock().unwrap();
+        if state.exiting.load(Ordering::SeqCst) {
+            return;
+        }
+        state.orb_gen.fetch_add(1, Ordering::SeqCst);
         g.collapsed = false;
+        g.main_visible = true;
         g.orb.peeked = false;
         g.orb.dragging = false;
-        let tm = g.config.as_ref().map(|c| c.window.topmost).unwrap_or(true);
-        (g.orb.pos, tm)
-    };
-
-    if let Some(orb_win) = app.get_webview_window("orb") {
-        let _ = orb_win.hide();
     }
 
-    if let Some(main_win) = app.get_webview_window("main") {
-        if let Some((ox, oy)) = orb_pos {
-            if let Ok(size) = main_win.outer_size() {
-                let (px, py) = panel_position_near_orb(
-                    ox,
-                    oy,
-                    win_w,
-                    win_h,
-                    size.width as i32,
-                    size.height as i32,
-                );
-                let _ = main_win.set_position(PhysicalPosition::new(px, py));
-            }
+    schedule_orb_reconcile(app);
+}
+
+pub(crate) fn do_hide_to_tray(app: &AppHandle) {
+    let state = app.state::<Arc<AppState>>();
+    {
+        let mut g = state.inner.lock().unwrap();
+        if state.exiting.load(Ordering::SeqCst) {
+            return;
         }
-        let _ = main_win.set_always_on_top(topmost);
-        let _ = main_win.unminimize();
-        let _ = main_win.show();
-        let _ = main_win.set_focus();
+        state.orb_gen.fetch_add(1, Ordering::SeqCst);
+        g.collapsed = false;
+        g.main_visible = false;
+        g.orb.peeked = false;
+        g.orb.dragging = false;
     }
 
-    sync_side_effects_and_emit(app);
-    trigger_watcher_refresh(app);
+    schedule_orb_reconcile(app);
 }
 
 pub(crate) fn toggle_panel_visibility(app: &AppHandle) {
-    let is_main_visible = app
-        .get_webview_window("main")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
+    let state = app.state::<Arc<AppState>>();
+    let desired_main_visible = {
+        let g = state.inner.lock().unwrap();
+        g.main_visible && !g.collapsed
+    };
     let is_minimized = app
         .get_webview_window("main")
         .and_then(|w| w.is_minimized().ok())
         .unwrap_or(false);
-    if is_main_visible && !is_minimized {
+    if desired_main_visible && !is_minimized {
         do_collapse_to_orb(app);
     } else {
         do_expand_from_orb(app);
@@ -265,10 +439,28 @@ pub(crate) fn spawn_orb_hover_task(app: AppHandle) {
                 continue;
             };
 
+            // Wait quietly if the on-demand orb window is still initializing or already torn down
+            if app.get_webview_window("orb").is_none() {
+                notify.notified().await;
+                last_watchdog = Instant::now();
+                continue;
+            }
+
             // Periodic self-healing watchdog: restores orb if Win+D hid it, re-clamps after
             // monitor hotplug/sleep-wake, and reasserts HWND_TOPMOST above taskbar & screen alerts.
             if last_watchdog.elapsed() >= watchdog_interval {
-                ensure_orb_visible_and_positioned(&app, &state, was_peeked);
+                let _lifecycle = state.orb_lifecycle_lock.lock().await;
+                let active_peek = {
+                    let g = state.inner.lock().unwrap();
+                    if !state.exiting.load(Ordering::SeqCst) && g.collapsed && !g.orb.dragging {
+                        Some(g.orb.peeked)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(cur_peek) = active_peek {
+                    ensure_orb_visible_and_positioned(&app, &state, cur_peek);
+                }
                 last_watchdog = Instant::now();
             }
 
@@ -326,12 +518,12 @@ pub(crate) fn spawn_orb_hover_task(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn cmd_collapse_to_orb(app: AppHandle) {
+pub async fn cmd_collapse_to_orb(app: AppHandle) {
     do_collapse_to_orb(&app);
 }
 
 #[tauri::command]
-pub fn cmd_expand_from_orb(app: AppHandle) {
+pub async fn cmd_expand_from_orb(app: AppHandle) {
     do_expand_from_orb(&app);
 }
 

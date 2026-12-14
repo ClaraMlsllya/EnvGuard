@@ -84,10 +84,12 @@ const ORB_THEME: Record<EnvLevel, OrbTheme> = {
 };
 
 export function OrbWidget() {
+  const [ready, setReady] = useState(false);
   const [level, setLevel] = useState<EnvLevel>("unknown");
   const [dbDisplay, setDbDisplay] = useState("—");
   const [dockEdge, setDockEdge] = useState<string | null>(null);
   const [peeked, setPeeked] = useState(false);
+  const [pageHidden, setPageHidden] = useState(() => document.hidden);
 
   const dragRef = useRef<{
     active: boolean;
@@ -98,17 +100,31 @@ export function OrbWidget() {
   } | null>(null);
 
   useEffect(() => {
+    let disposed = false;
+
     const syncState = () => {
-      void api.getInitialState().then((snap) => {
-        setLevel(snap.level);
-        setDbDisplay(snap.db_display);
-        setDockEdge(snap.orb_dock);
-        setPeeked(snap.orb_peeked);
-      });
+      void api
+        .getInitialState()
+        .then((snap) => {
+          if (disposed) return;
+          setLevel(snap.level);
+          setDbDisplay(snap.db_display);
+          setDockEdge(snap.orb_dock);
+          setPeeked(snap.orb_peeked);
+        })
+        .catch(() => {
+          // Ensure the orb still becomes visible & clickable even if initial IPC fails
+        })
+        .finally(() => {
+          if (!disposed) {
+            setReady(true);
+          }
+        });
     };
     syncState();
 
     const handleVisibility = () => {
+      setPageHidden(document.hidden);
       if (!document.hidden) {
         syncState();
       }
@@ -127,17 +143,21 @@ export function OrbWidget() {
     window.addEventListener("blur", handleWindowBlur);
 
     const unlistenState = listen<EnvSnapshot>("env-state-changed", (event) => {
+      if (disposed) return;
       setLevel(event.payload.level);
       setDbDisplay(event.payload.db_display);
       setDockEdge(event.payload.orb_dock);
       setPeeked(event.payload.orb_peeked);
+      setReady(true);
     });
     const unlistenDock = listen<OrbDockPayload>("orb-dock-changed", (event) => {
+      if (disposed) return;
       setDockEdge(event.payload.dock_edge);
       setPeeked(event.payload.peeked);
     });
 
     return () => {
+      disposed = true;
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("blur", handleWindowBlur);
       void unlistenState.then((fn) => fn());
@@ -254,9 +274,15 @@ export function OrbWidget() {
     };
   })();
 
+  if (!ready) {
+    return null;
+  }
+
   return (
     <div
-      className="relative w-full h-full bg-transparent select-none overflow-hidden"
+      className={`relative w-full h-full bg-transparent select-none overflow-hidden ${
+        pageHidden ? "animations-paused" : ""
+      }`}
       style={{
         fontFamily:
           '"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif',

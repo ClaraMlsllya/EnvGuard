@@ -9,7 +9,7 @@ use crate::config::{
 use crate::env_io::{backup_folder_for_project, read_bytes};
 use crate::evaluator::{display_value, normalize, parse_env, EnvLevel};
 use crate::log::{log_rollback, log_switch};
-use crate::orb::do_collapse_to_orb;
+use crate::orb::{do_collapse_to_orb, do_hide_to_tray};
 use crate::runner::parse_wsl_path;
 use crate::state::{
     AlertSettingsPayload, AppState, DetectResponse, DetectedProject, EnvSnapshot, InnerState,
@@ -806,10 +806,7 @@ pub fn cmd_toggle_alert_mute(app: AppHandle) {
 
 #[tauri::command]
 pub fn cmd_hide_to_tray(app: AppHandle) {
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.hide();
-    }
-    sync_side_effects_and_emit(&app);
+    do_hide_to_tray(&app);
 }
 
 #[tauri::command]
@@ -823,7 +820,7 @@ pub fn cmd_handle_close_button(app: AppHandle, state: State<'_, Arc<AppState>>) 
         .map(|c| c.close_action.clone())
         .unwrap_or_else(|| "exit".to_string());
     if close_action == "minimize" {
-        cmd_hide_to_tray(app);
+        do_hide_to_tray(&app);
     } else {
         do_exit_app(&app);
     }
@@ -935,6 +932,7 @@ mod tests {
             backup_count: 0,
             busy: false,
             collapsed: false,
+            main_visible: true,
             alert_muted: true,
             prod_cache_sticky: false,
             shortcut_active: false,
