@@ -73,6 +73,15 @@ export interface DetectResponse {
   candidates: DetectedProject[];
 }
 
+export interface AlertSettingsPayload {
+  border_enabled: boolean;
+  watermark_enabled: boolean;
+  watermark_opacity: number;
+  watermark_show_db: boolean;
+  persist?: boolean;
+  unmute_if_enabled?: boolean;
+}
+
 export interface SettingsPayload {
   project_path: string;
   dev_db: string;
@@ -88,10 +97,10 @@ export interface SettingsPayload {
   autostart: boolean;
   auto_check_updates: boolean;
   global_shortcut: string;
-  alert_border_enabled: boolean;
-  alert_watermark_enabled: boolean;
-  alert_watermark_opacity: number;
-  alert_watermark_show_db: boolean;
+  alert_border_enabled?: boolean;
+  alert_watermark_enabled?: boolean;
+  alert_watermark_opacity?: number;
+  alert_watermark_show_db?: boolean;
 }
 
 export interface SwitchPreview {

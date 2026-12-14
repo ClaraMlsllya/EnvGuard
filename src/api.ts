@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AlertSettingsPayload,
   BackupDiffPreview,
   BackupItem,
   DetectResponse,
@@ -49,6 +50,8 @@ export const api = {
   openFolder: (kind: "project" | "backups") =>
     invoke<void>("cmd_open_folder", { kind }),
   toggleTopmost: () => invoke<boolean>("cmd_toggle_topmost"),
+  updateAlertSettings: (payload: AlertSettingsPayload) =>
+    invoke<EnvSnapshot>("cmd_update_alert_settings", { payload }),
   toggleAlertMute: () => invoke<void>("cmd_toggle_alert_mute"),
   collapseToOrb: () => invoke<void>("cmd_collapse_to_orb"),
   expandFromOrb: () => invoke<void>("cmd_expand_from_orb"),

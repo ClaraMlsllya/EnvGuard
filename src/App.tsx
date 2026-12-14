@@ -3,8 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertTriangle,
-  Bell,
-  BellOff,
   Check,
   Copy,
   Database,
@@ -15,6 +13,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api } from "./api";
+import { AlertQuickControl } from "./components/AlertQuickControl";
 import { BackupDrawer } from "./components/BackupDrawer";
 import { ConfirmModal, type ConfirmModalData } from "./components/ConfirmModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
@@ -407,38 +406,18 @@ export function App() {
               </p>
             </div>
 
-            {isProd &&
-              (snapshot.alert_border_enabled || snapshot.alert_watermark_enabled) && (
-              <button
-                type="button"
-                onClick={() => void api.toggleAlertMute()}
-                title={
-                  snapshot.alert_muted
-                    ? "恢复生产全屏红框与水印警示"
-                    : "临时暂停生产全屏红框与水印警示"
-                }
-                className={`h-7 px-2.5 rounded-lg text-[11px] flex items-center gap-1.5 border transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
-                  snapshot.alert_muted
-                    ? "bg-white/[0.06] border-white/15 text-white/60 hover:text-white"
-                    : "bg-[#FF4D4D]/15 border-[#FF4D4D]/40 text-[#FF8A80] hover:bg-[#FF4D4D]/25"
-                }`}
-              >
-                {snapshot.alert_muted ? (
-                  <BellOff className="w-3.5 h-3.5 shrink-0" />
-                ) : (
-                  <Bell className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>
-                  {snapshot.alert_muted
-                    ? "警示已暂停"
-                    : snapshot.alert_border_enabled && snapshot.alert_watermark_enabled
-                      ? "红框+水印"
-                      : snapshot.alert_border_enabled
-                        ? "仅红框"
-                        : "仅水印"}
-                </span>
-              </button>
-            )}
+            <AlertQuickControl
+              snapshot={snapshot}
+              disabled={snapshot.busy}
+              popoverDisabled={
+                settingsOpen ||
+                backupsOpen ||
+                updateModalOpen ||
+                Boolean(confirmData)
+              }
+              onSnapshotUpdated={setSnapshot}
+              onError={(msg) => showToast(msg, "error")}
+            />
           </div>
 
           {/* Segmented Switcher */}

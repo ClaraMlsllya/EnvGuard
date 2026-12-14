@@ -82,6 +82,18 @@ pub struct DetectResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AlertSettingsPayload {
+    pub border_enabled: bool,
+    pub watermark_enabled: bool,
+    pub watermark_opacity: u8,
+    pub watermark_show_db: bool,
+    #[serde(default = "default_settings_true")]
+    pub persist: bool,
+    #[serde(default)]
+    pub unmute_if_enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettingsPayload {
     pub project_path: String,
     pub dev_db: String,
@@ -101,22 +113,18 @@ pub struct SettingsPayload {
     pub autostart: bool,
     #[serde(default)]
     pub global_shortcut: String,
-    #[serde(default = "default_settings_true")]
-    pub alert_border_enabled: bool,
-    #[serde(default = "default_settings_true")]
-    pub alert_watermark_enabled: bool,
-    #[serde(default = "default_settings_opacity")]
-    pub alert_watermark_opacity: u8,
-    #[serde(default = "default_settings_true")]
-    pub alert_watermark_show_db: bool,
+    #[serde(default)]
+    pub alert_border_enabled: Option<bool>,
+    #[serde(default)]
+    pub alert_watermark_enabled: Option<bool>,
+    #[serde(default)]
+    pub alert_watermark_opacity: Option<u8>,
+    #[serde(default)]
+    pub alert_watermark_show_db: Option<bool>,
 }
 
 fn default_settings_true() -> bool {
     true
-}
-
-fn default_settings_opacity() -> u8 {
-    15
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

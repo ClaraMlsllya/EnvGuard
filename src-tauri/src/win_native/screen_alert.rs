@@ -984,22 +984,18 @@ mod win_impl {
                 }
             }
 
-            // Process incoming control commands
+            // Drain incoming control commands and coalesce burst Show/Hide updates
+            // so rapid watermark opacity dragging only redraws the latest style.
+            let mut pending_cmd: Option<AlertCmd> = None;
             loop {
                 match rx.try_recv() {
-                    Ok(AlertCmd::Show(style)) => {
-                        state.show(style);
-                        active.store(state.visible, Ordering::Relaxed);
-                        last_tick = Instant::now();
-                    }
-                    Ok(AlertCmd::Hide) => {
-                        state.hide();
-                        active.store(false, Ordering::Relaxed);
-                    }
                     Ok(AlertCmd::Shutdown) => {
                         state.destroy();
                         active.store(false, Ordering::Relaxed);
                         return;
+                    }
+                    Ok(cmd) => {
+                        pending_cmd = Some(cmd);
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => {
@@ -1007,6 +1003,20 @@ mod win_impl {
                         active.store(false, Ordering::Relaxed);
                         return;
                     }
+                }
+            }
+            if let Some(cmd) = pending_cmd {
+                match cmd {
+                    AlertCmd::Show(style) => {
+                        state.show(style);
+                        active.store(state.visible, Ordering::Relaxed);
+                        last_tick = Instant::now();
+                    }
+                    AlertCmd::Hide => {
+                        state.hide();
+                        active.store(false, Ordering::Relaxed);
+                    }
+                    AlertCmd::Shutdown => unreachable!(),
                 }
             }
 
@@ -1026,16 +1036,35 @@ mod win_impl {
                         .saturating_sub(elapsed)
                         .min(Duration::from_millis(200));
                     match rx.recv_timeout(wait) {
-                        Ok(AlertCmd::Show(style)) => {
-                            state.show(style);
-                            active.store(state.visible, Ordering::Relaxed);
-                            last_tick = Instant::now();
+                        Ok(first_cmd) => {
+                            let mut latest = first_cmd;
+                            if matches!(latest, AlertCmd::Shutdown) {
+                                state.destroy();
+                                active.store(false, Ordering::Relaxed);
+                                return;
+                            }
+                            while let Ok(next_cmd) = rx.try_recv() {
+                                if matches!(next_cmd, AlertCmd::Shutdown) {
+                                    state.destroy();
+                                    active.store(false, Ordering::Relaxed);
+                                    return;
+                                }
+                                latest = next_cmd;
+                            }
+                            match latest {
+                                AlertCmd::Show(style) => {
+                                    state.show(style);
+                                    active.store(state.visible, Ordering::Relaxed);
+                                    last_tick = Instant::now();
+                                }
+                                AlertCmd::Hide => {
+                                    state.hide();
+                                    active.store(false, Ordering::Relaxed);
+                                }
+                                AlertCmd::Shutdown => unreachable!(),
+                            }
                         }
-                        Ok(AlertCmd::Hide) => {
-                            state.hide();
-                            active.store(false, Ordering::Relaxed);
-                        }
-                        Ok(AlertCmd::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
                             state.destroy();
                             active.store(false, Ordering::Relaxed);
                             return;
@@ -1045,16 +1074,35 @@ mod win_impl {
                 }
             } else {
                 match rx.recv_timeout(Duration::from_millis(200)) {
-                    Ok(AlertCmd::Show(style)) => {
-                        state.show(style);
-                        active.store(state.visible, Ordering::Relaxed);
-                        last_tick = Instant::now();
+                    Ok(first_cmd) => {
+                        let mut latest = first_cmd;
+                        if matches!(latest, AlertCmd::Shutdown) {
+                            state.destroy();
+                            active.store(false, Ordering::Relaxed);
+                            return;
+                        }
+                        while let Ok(next_cmd) = rx.try_recv() {
+                            if matches!(next_cmd, AlertCmd::Shutdown) {
+                                state.destroy();
+                                active.store(false, Ordering::Relaxed);
+                                return;
+                            }
+                            latest = next_cmd;
+                        }
+                        match latest {
+                            AlertCmd::Show(style) => {
+                                state.show(style);
+                                active.store(state.visible, Ordering::Relaxed);
+                                last_tick = Instant::now();
+                            }
+                            AlertCmd::Hide => {
+                                state.hide();
+                                active.store(false, Ordering::Relaxed);
+                            }
+                            AlertCmd::Shutdown => unreachable!(),
+                        }
                     }
-                    Ok(AlertCmd::Hide) => {
-                        state.hide();
-                        active.store(false, Ordering::Relaxed);
-                    }
-                    Ok(AlertCmd::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
                         state.destroy();
                         active.store(false, Ordering::Relaxed);
                         return;

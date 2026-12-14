@@ -4,13 +4,17 @@ use crate::backup::{
 };
 use crate::config::{
     default_config, find_laravel_roots, save_config, set_switch_password, verify_switch_password,
+    AppConfig,
 };
 use crate::env_io::{backup_folder_for_project, read_bytes};
 use crate::evaluator::{display_value, normalize, parse_env, EnvLevel};
 use crate::log::{log_rollback, log_switch};
 use crate::orb::do_collapse_to_orb;
 use crate::runner::parse_wsl_path;
-use crate::state::{AppState, DetectResponse, DetectedProject, EnvSnapshot, SettingsPayload};
+use crate::state::{
+    AlertSettingsPayload, AppState, DetectResponse, DetectedProject, EnvSnapshot, InnerState,
+    SettingsPayload,
+};
 use crate::switcher::{execute_switch, prepare_switch, SwitchPreparation, SwitchResult};
 use crate::tray::MENU_TOGGLE_ALERT;
 use crate::watcher::evaluate_once;
@@ -267,10 +271,18 @@ pub async fn save_settings(
     next_cfg.auto_check_updates = payload.auto_check_updates;
     next_cfg.autostart = payload.autostart;
     next_cfg.global_shortcut = payload.global_shortcut.trim().to_string();
-    next_cfg.alert_border_enabled = payload.alert_border_enabled;
-    next_cfg.alert_watermark_enabled = payload.alert_watermark_enabled;
-    next_cfg.alert_watermark_opacity = payload.alert_watermark_opacity.clamp(5, 40);
-    next_cfg.alert_watermark_show_db = payload.alert_watermark_show_db;
+    if let Some(v) = payload.alert_border_enabled {
+        next_cfg.alert_border_enabled = v;
+    }
+    if let Some(v) = payload.alert_watermark_enabled {
+        next_cfg.alert_watermark_enabled = v;
+    }
+    if let Some(v) = payload.alert_watermark_opacity {
+        next_cfg.alert_watermark_opacity = v.clamp(5, 40);
+    }
+    if let Some(v) = payload.alert_watermark_show_db {
+        next_cfg.alert_watermark_show_db = v;
+    }
 
     // Serialize all config.json persistence with tray/topmost/orb-drag saves via `config_io_lock` (R3-7).
     // Stop old watcher first, sync live runtime fields into `next_cfg`, write disk while holding
@@ -296,6 +308,19 @@ pub async fn save_settings(
             next_cfg.window.y = prev.window.y;
             next_cfg.window.width = prev.window.width;
             next_cfg.window.height = prev.window.height;
+            // Preserve live quick-alert preferences when omitted by SettingsDrawer
+            if payload.alert_border_enabled.is_none() {
+                next_cfg.alert_border_enabled = prev.alert_border_enabled;
+            }
+            if payload.alert_watermark_enabled.is_none() {
+                next_cfg.alert_watermark_enabled = prev.alert_watermark_enabled;
+            }
+            if payload.alert_watermark_opacity.is_none() {
+                next_cfg.alert_watermark_opacity = prev.alert_watermark_opacity;
+            }
+            if payload.alert_watermark_show_db.is_none() {
+                next_cfg.alert_watermark_show_db = prev.alert_watermark_show_db;
+            }
         }
         g.config
             .as_ref()
@@ -665,6 +690,115 @@ pub fn cmd_toggle_topmost(app: AppHandle, state: State<'_, Arc<AppState>>) -> bo
     next
 }
 
+fn apply_alert_settings_to_config(
+    cfg: &mut AppConfig,
+    current_muted: bool,
+    payload: &AlertSettingsPayload,
+) -> bool {
+    cfg.alert_border_enabled = payload.border_enabled;
+    cfg.alert_watermark_enabled = payload.watermark_enabled;
+    cfg.alert_watermark_opacity = payload.watermark_opacity.clamp(5, 40);
+    cfg.alert_watermark_show_db = payload.watermark_show_db;
+    let has_any = payload.border_enabled || payload.watermark_enabled;
+    let next_muted = if !has_any || payload.unmute_if_enabled {
+        false
+    } else {
+        current_muted
+    };
+    cfg.alert_muted = next_muted;
+    next_muted
+}
+
+/// Commit updated alert fields into live `InnerState` once `staged_cfg.alert_muted` matches
+/// the live `alert_muted` state. If a concurrent transition (e.g., watcher leaving PROD while
+/// `save_config` was writing) changed `g.alert_muted` during a persisted write, returns
+/// `Some(resave_cfg)` WITHOUT mutating `InnerState` so the caller can persist the updated
+/// config first and abort cleanly if disk persistence fails.
+fn commit_or_prepare_resave(
+    g: &mut InnerState,
+    staged_cfg: &AppConfig,
+    payload: &AlertSettingsPayload,
+) -> Option<AppConfig> {
+    let has_any = staged_cfg.alert_border_enabled || staged_cfg.alert_watermark_enabled;
+    let final_muted = if !has_any || payload.unmute_if_enabled {
+        false
+    } else {
+        g.alert_muted
+    };
+    if payload.persist && final_muted != staged_cfg.alert_muted {
+        let mut resave = staged_cfg.clone();
+        resave.alert_muted = final_muted;
+        return Some(resave);
+    }
+    if let Some(ref mut cur) = g.config {
+        cur.alert_border_enabled = staged_cfg.alert_border_enabled;
+        cur.alert_watermark_enabled = staged_cfg.alert_watermark_enabled;
+        cur.alert_watermark_opacity = staged_cfg.alert_watermark_opacity;
+        cur.alert_watermark_show_db = staged_cfg.alert_watermark_show_db;
+        cur.alert_muted = final_muted;
+    }
+    g.alert_muted = final_muted;
+    None
+}
+
+#[tauri::command]
+pub async fn cmd_update_alert_settings(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    payload: AlertSettingsPayload,
+) -> Result<EnvSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tokio::task::spawn_blocking(move || -> Result<EnvSnapshot, String> {
+        let _cfg_io = state_arc.config_io_lock.lock().unwrap();
+        let mut staged_cfg = {
+            let g = state_arc.inner.lock().unwrap();
+            let Some(ref cur) = g.config else {
+                return Err("尚未配置项目".to_string());
+            };
+            let mut cloned = cur.clone();
+            apply_alert_settings_to_config(&mut cloned, g.alert_muted, &payload);
+            cloned
+        };
+
+        if payload.persist {
+            if let Err(err) = save_config(&staged_cfg, None) {
+                return Err(format!("保存提醒设置失败：{}", err));
+            }
+        }
+
+        let mut committed = false;
+        for _ in 0..2 {
+            let retry_cfg = {
+                let mut g = state_arc.inner.lock().unwrap();
+                commit_or_prepare_resave(&mut g, &staged_cfg, &payload)
+            };
+            match retry_cfg {
+                None => {
+                    committed = true;
+                    break;
+                }
+                Some(resave_cfg) => {
+                    if let Err(err) = save_config(&resave_cfg, None) {
+                        return Err(format!("保存提醒设置失败：{}", err));
+                    }
+                    staged_cfg = resave_cfg;
+                }
+            }
+        }
+        drop(_cfg_io);
+
+        if !committed {
+            return Err("保存提醒设置失败：状态发生并发变更，请重试".to_string());
+        }
+
+        sync_side_effects_and_emit(&app_clone);
+        Ok(state_arc.build_snapshot())
+    })
+    .await
+    .map_err(|e| format!("更新提醒设置失败：{}", e))?
+}
+
 #[tauri::command]
 pub fn cmd_toggle_alert_mute(app: AppHandle) {
     handle_native_menu_action(&app, MENU_TOGGLE_ALERT);
@@ -721,5 +855,152 @@ mod tests {
             merge_primary_value(&existing, "new_dev".to_string()),
             vec!["new_dev", "dev_extra_1", "dev_extra_2"]
         );
+    }
+
+    #[test]
+    fn test_apply_alert_settings_clamps_opacity_and_handles_mute() {
+        let mut cfg = default_config("C:\\projects\\demo");
+
+        // Clamping lower/upper bounds and preserving mute when unmute_if_enabled is false
+        let muted = apply_alert_settings_to_config(
+            &mut cfg,
+            true,
+            &AlertSettingsPayload {
+                border_enabled: true,
+                watermark_enabled: true,
+                watermark_opacity: 2,
+                watermark_show_db: false,
+                persist: false,
+                unmute_if_enabled: false,
+            },
+        );
+        assert!(muted);
+        assert_eq!(cfg.alert_watermark_opacity, 5);
+        assert!(!cfg.alert_watermark_show_db);
+        assert!(cfg.alert_muted);
+
+        // Selecting an active mode with unmute_if_enabled=true clears temporary pause
+        let muted = apply_alert_settings_to_config(
+            &mut cfg,
+            true,
+            &AlertSettingsPayload {
+                border_enabled: true,
+                watermark_enabled: false,
+                watermark_opacity: 99,
+                watermark_show_db: true,
+                persist: true,
+                unmute_if_enabled: true,
+            },
+        );
+        assert!(!muted);
+        assert_eq!(cfg.alert_watermark_opacity, 40);
+        assert!(cfg.alert_border_enabled);
+        assert!(!cfg.alert_watermark_enabled);
+        assert!(!cfg.alert_muted);
+
+        // Turning alert completely off also clears stale temporary mute flag
+        let muted = apply_alert_settings_to_config(
+            &mut cfg,
+            true,
+            &AlertSettingsPayload {
+                border_enabled: false,
+                watermark_enabled: false,
+                watermark_opacity: 18,
+                watermark_show_db: true,
+                persist: true,
+                unmute_if_enabled: false,
+            },
+        );
+        assert!(!muted);
+        assert!(!cfg.alert_border_enabled);
+        assert!(!cfg.alert_watermark_enabled);
+        assert!(!cfg.alert_muted);
+    }
+
+    #[test]
+    fn test_commit_alert_settings_preserves_concurrent_watcher_unmute() {
+        use crate::evaluator::EnvMetaPreview;
+        use crate::state::OrbRuntime;
+        use crate::watcher::PollOutcome;
+
+        let mut cfg = default_config("C:\\projects\\demo");
+        cfg.alert_muted = true;
+        let mut inner = InnerState {
+            config: Some(cfg.clone()),
+            config_error: None,
+            config_gen: 1,
+            last_poll: None,
+            last_known_level: Some(EnvLevel::Prod),
+            last_error_sig: None,
+            backup_count: 0,
+            busy: false,
+            collapsed: false,
+            alert_muted: true,
+            prod_cache_sticky: false,
+            shortcut_active: false,
+            shortcut_error: None,
+            orb: OrbRuntime {
+                pos: None,
+                dock_edge: None,
+                dock_anchor: None,
+                peeked: false,
+                wait_hover_leave: false,
+                dragging: false,
+                drag_offset: (0, 0),
+            },
+            watcher_handle: None,
+            watcher_force_tx: None,
+        };
+
+        // 1. User adjusts watermark opacity while muted in PROD (staged_cfg has alert_muted = true)
+        let payload = AlertSettingsPayload {
+            border_enabled: true,
+            watermark_enabled: true,
+            watermark_opacity: 28,
+            watermark_show_db: false,
+            persist: true,
+            unmute_if_enabled: false,
+        };
+        let mut staged = cfg.clone();
+        apply_alert_settings_to_config(&mut staged, inner.alert_muted, &payload);
+        assert!(staged.alert_muted);
+
+        // 2. While save_config is writing, watcher observes PROD -> DEV and clears alert_muted
+        let dev_outcome = PollOutcome {
+            level: EnvLevel::Dev,
+            badge: "开发环境".to_string(),
+            db_value: "app_dev".to_string(),
+            db_display: "app_dev".to_string(),
+            warnings: Vec::new(),
+            risk_warnings: Vec::new(),
+            meta: EnvMetaPreview::default(),
+            config_cached: false,
+            error_reason: None,
+            synced_at: "12:00:00".to_string(),
+            raw_bytes: None,
+        };
+        let watcher_persist = inner.apply_poll_outcome(dev_outcome);
+        assert!(watcher_persist.is_some());
+        assert!(!inner.alert_muted);
+
+        // 3. First commit attempt detects live `alert_muted` changed: returns `Some(resave_cfg)`
+        //    WITHOUT mutating in-memory alert fields yet (so a failed re-save leaves memory clean).
+        let resave = commit_or_prepare_resave(&mut inner, &staged, &payload);
+        assert!(!inner.alert_muted);
+        assert_eq!(inner.config.as_ref().unwrap().alert_watermark_opacity, 15);
+
+        let resave_cfg = resave.expect("must request re-save when live alert_muted changed");
+        assert!(!resave_cfg.alert_muted);
+        assert_eq!(resave_cfg.alert_watermark_opacity, 28);
+        assert!(!resave_cfg.alert_watermark_show_db);
+
+        // 4. After re-saving `resave_cfg` succeeds, second commit attempt applies fields cleanly.
+        let second = commit_or_prepare_resave(&mut inner, &resave_cfg, &payload);
+        assert!(second.is_none());
+        assert!(!inner.alert_muted);
+        let live_cfg = inner.config.as_ref().unwrap();
+        assert!(!live_cfg.alert_muted);
+        assert_eq!(live_cfg.alert_watermark_opacity, 28);
+        assert!(!live_cfg.alert_watermark_show_db);
     }
 }

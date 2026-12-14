@@ -476,17 +476,31 @@ pub(crate) fn handle_native_menu_action(app: &AppHandle, id: &str) {
         MENU_TOGGLE_ALERT => {
             let state = app.state::<Arc<AppState>>();
             let _cfg_io = state.config_io_lock.lock().unwrap();
-            let (new_muted, cfg_save) = {
+            let result = {
                 let mut g = state.inner.lock().unwrap();
-                g.alert_muted = !g.alert_muted;
-                let muted = g.alert_muted;
-                let cfg_clone = if let Some(ref mut cfg) = g.config {
-                    cfg.alert_muted = muted;
-                    Some(cfg.clone())
-                } else {
+                let alerts_enabled = g
+                    .config
+                    .as_ref()
+                    .map(|c| c.alert_border_enabled || c.alert_watermark_enabled)
+                    .unwrap_or(true);
+                if !alerts_enabled {
                     None
-                };
-                (muted, cfg_clone)
+                } else {
+                    g.alert_muted = !g.alert_muted;
+                    let muted = g.alert_muted;
+                    let cfg_clone = if let Some(ref mut cfg) = g.config {
+                        cfg.alert_muted = muted;
+                        Some(cfg.clone())
+                    } else {
+                        None
+                    };
+                    Some((muted, cfg_clone))
+                }
+            };
+            let Some((new_muted, cfg_save)) = result else {
+                drop(_cfg_io);
+                emit_toast(app, "当前已关闭全屏警示，可在主界面重新开启", "info");
+                return;
             };
             if let Some(cfg) = cfg_save {
                 let _ = save_config(&cfg, None);
@@ -713,6 +727,7 @@ pub fn run() {
             commands::cmd_execute_rollback,
             commands::cmd_open_folder,
             commands::cmd_toggle_topmost,
+            commands::cmd_update_alert_settings,
             commands::cmd_toggle_alert_mute,
             orb::cmd_collapse_to_orb,
             orb::cmd_expand_from_orb,

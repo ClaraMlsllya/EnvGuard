@@ -50,10 +50,6 @@ export function SettingsDrawer({
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(true);
   const [autostart, setAutostart] = useState(false);
   const [globalShortcut, setGlobalShortcut] = useState("Alt+Shift+E");
-  const [alertBorderEnabled, setAlertBorderEnabled] = useState(true);
-  const [alertWatermarkEnabled, setAlertWatermarkEnabled] = useState(true);
-  const [alertWatermarkOpacity, setAlertWatermarkOpacity] = useState(15);
-  const [alertWatermarkShowDb, setAlertWatermarkShowDb] = useState(true);
   const [pollMs, setPollMs] = useState(500);
   const [phpBin, setPhpBin] = useState("php");
 
@@ -88,10 +84,6 @@ export function SettingsDrawer({
       setAutoCheckUpdates(snapshot.auto_check_updates ?? true);
       setAutostart(snapshot.autostart);
       setGlobalShortcut(snapshot.global_shortcut ?? "Alt+Shift+E");
-      setAlertBorderEnabled(snapshot.alert_border_enabled ?? true);
-      setAlertWatermarkEnabled(snapshot.alert_watermark_enabled ?? true);
-      setAlertWatermarkOpacity(snapshot.alert_watermark_opacity ?? 15);
-      setAlertWatermarkShowDb(snapshot.alert_watermark_show_db ?? true);
       setPollMs(snapshot.poll_ms || 500);
       setPhpBin(snapshot.php_bin || "php");
       setErrorText(snapshot.config_error || "");
@@ -180,10 +172,6 @@ export function SettingsDrawer({
         auto_check_updates: autoCheckUpdates,
         autostart,
         global_shortcut: globalShortcut.trim(),
-        alert_border_enabled: alertBorderEnabled,
-        alert_watermark_enabled: alertWatermarkEnabled,
-        alert_watermark_opacity: Math.max(5, Math.min(40, Number(alertWatermarkOpacity) || 15)),
-        alert_watermark_show_db: alertWatermarkShowDb,
       });
       onSaved(updated);
     } catch (err) {
@@ -191,20 +179,6 @@ export function SettingsDrawer({
     } finally {
       setSaving(false);
     }
-  };
-
-  const alertMode: "both" | "border" | "watermark" | "off" =
-    alertBorderEnabled && alertWatermarkEnabled
-      ? "both"
-      : alertBorderEnabled
-        ? "border"
-        : alertWatermarkEnabled
-          ? "watermark"
-          : "off";
-
-  const applyAlertMode = (mode: "both" | "border" | "watermark" | "off") => {
-    setAlertBorderEnabled(mode === "both" || mode === "border");
-    setAlertWatermarkEnabled(mode === "both" || mode === "watermark");
   };
 
   if (!open) return null;
@@ -402,74 +376,6 @@ export function SettingsDrawer({
               className="h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 focus:border-white/40 focus:outline-none text-[12px] text-white placeholder:text-white/30"
             />
           </div>
-        </section>
-
-        {/* Section 3.5: Production Screen Alert Mode */}
-        <section className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-white/75">
-              生产环境全屏警示模式
-            </span>
-            <span className="text-[10px] text-white/40">多屏点击穿透 · 不抢焦</span>
-          </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {(
-              [
-                { id: "both", label: "全部启用" },
-                { id: "border", label: "仅红框" },
-                { id: "watermark", label: "仅水印" },
-                { id: "off", label: "关闭" },
-              ] as const
-            ).map((opt) => {
-              const active = alertMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => applyAlertMode(opt.id)}
-                  className={`h-8 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                    active
-                      ? opt.id === "off"
-                        ? "bg-white/15 border-white/35 text-white"
-                        : "bg-[#FF4D4D]/20 border-[#FF5252]/65 text-[#FF9E9E]"
-                      : "bg-black/30 border-white/10 text-white/60 hover:text-white hover:border-white/20"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          {alertWatermarkEnabled && (
-            <div className="rounded-lg bg-black/25 border border-white/[0.06] px-2.5 py-2 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] text-white/65">水印透明度</span>
-                <div className="flex items-center gap-2 flex-1 max-w-[190px]">
-                  <input
-                    type="range"
-                    min={5}
-                    max={35}
-                    step={1}
-                    value={alertWatermarkOpacity}
-                    onChange={(e) => setAlertWatermarkOpacity(Number(e.target.value))}
-                    className="flex-1 accent-[#FF4D4D] cursor-pointer"
-                  />
-                  <span className="font-mono-code text-[11px] text-[#FF8A80] w-8 text-right">
-                    {alertWatermarkOpacity}%
-                  </span>
-                </div>
-              </div>
-              <label className="flex items-center gap-2 text-[11px] text-white/75 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={alertWatermarkShowDb}
-                  onChange={(e) => setAlertWatermarkShowDb(e.target.checked)}
-                  className="accent-[#FF4D4D]"
-                />
-                <span>水印下方附带当前生产库名</span>
-              </label>
-            </div>
-          )}
         </section>
 
         {/* Section 4: Behavior & Advanced */}
