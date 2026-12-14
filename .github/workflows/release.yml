@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Typecheck & build frontend
+        run: npm run build
+
+      - name: Run Rust clippy lints (locked)
+        run: cargo clippy --locked --all-targets --manifest-path src-tauri/Cargo.toml -- -D warnings
+
+      - name: Run Rust unit tests (locked)
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Build portable executable & NSIS installer (locked)
+        shell: pwsh
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:REF_NAME -replace '[^0-9A-Za-z._-]', '-'
+          npx tauri build --bundles nsis -- --locked
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+
+          $portableName = "EnvGuard-$tag-windows-x64-portable.exe"
+          Copy-Item "src-tauri/target/release/EnvGuard.exe" "release/$portableName"
+
+          $nsisFile = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if (-not $nsisFile) {
+            throw "NSIS installer not found under src-tauri/target/release/bundle/nsis"
+          }
+          $setupName = "EnvGuard-$tag-windows-x64-setup.exe"
+          Copy-Item $nsisFile.FullName "release/$setupName"
+
+          $checksumLines = Get-ChildItem -Path release -Filter "*.exe" | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $checksumLines | Set-Content -Path "release/SHA256SUMS.txt" -Encoding utf8NoBOM
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: EnvGuard-${{ github.ref_name }}-windows-x64
+          path: |
+            release/*.exe
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (built-in gh CLI)
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $files = Get-ChildItem -Path release -File | ForEach-Object { $_.FullName }
+          gh release view "$env:RELEASE_TAG" 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload "$env:RELEASE_TAG" $files --clobber
+          } else {
+            gh release create "$env:RELEASE_TAG" $files --title "$env:RELEASE_TAG" --generate-notes
+          }

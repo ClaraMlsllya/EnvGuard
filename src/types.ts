@@ -1,0 +1,166 @@
+export type EnvLevel = "dev" | "prod" | "unknown" | "error";
+
+export interface EnvMetaPreview {
+  app_env: string | null;
+  app_debug: string | null;
+  db_host: string | null;
+  db_port: string | null;
+}
+
+export interface EnvSnapshot {
+  initialized: boolean;
+  config_error: string | null;
+  level: EnvLevel;
+  badge: string;
+  db_value: string;
+  db_display: string;
+  warnings: string[];
+  risk_warnings: string[];
+  meta: EnvMetaPreview;
+  config_cached: boolean;
+  error_reason: string | null;
+  synced_at: string;
+  is_wsl: boolean;
+  wsl_distro: string | null;
+  watch_mode: string;
+  busy: boolean;
+  collapsed: boolean;
+  alert_muted: boolean;
+  alert_active: boolean;
+  alert_border_enabled: boolean;
+  alert_watermark_enabled: boolean;
+  alert_watermark_opacity: number;
+  alert_watermark_show_db: boolean;
+  project_name: string;
+  project_path: string;
+  env_field: string;
+  dev_db: string;
+  prod_db: string;
+  has_password: boolean;
+  topmost: boolean;
+  close_action: "exit" | "minimize" | string;
+  poll_ms: number;
+  php_bin: string;
+  auto_collapse_after_switch: boolean;
+  autostart: boolean;
+  global_shortcut: string;
+  shortcut_active: boolean;
+  shortcut_error: string | null;
+  orb_dock: string | null;
+  orb_peeked: boolean;
+  backup_count: number;
+}
+
+export interface ToastPayload {
+  text: string;
+  kind: "info" | "success" | "warning" | "error" | string;
+}
+
+export interface DetectedProject {
+  name: string;
+  path: string;
+  current_db: string;
+  env_status: string;
+  is_wsl: boolean;
+}
+
+export interface DetectResponse {
+  ok: boolean;
+  message: string;
+  candidates: DetectedProject[];
+}
+
+export interface SettingsPayload {
+  project_path: string;
+  dev_db: string;
+  prod_db: string;
+  current_password: string;
+  password: string;
+  password_confirm: string;
+  close_action: "exit" | "minimize";
+  topmost: boolean;
+  poll_ms: number;
+  php_bin: string;
+  auto_collapse_after_switch: boolean;
+  autostart: boolean;
+  global_shortcut: string;
+  alert_border_enabled: boolean;
+  alert_watermark_enabled: boolean;
+  alert_watermark_opacity: number;
+  alert_watermark_show_db: boolean;
+}
+
+export interface SwitchPreview {
+  project_name: string;
+  from_label: string;
+  to_label: string;
+  current_value: string;
+  target_value: string;
+  target_level: string;
+}
+
+export interface SwitchPreparation {
+  ok: boolean;
+  already_current: boolean;
+  needs_password: boolean;
+  missing_password_config: boolean;
+  snapshot_hash: string;
+  message: string;
+  preview: SwitchPreview | null;
+}
+
+export interface SwitchResult {
+  ok: boolean;
+  invalid_password: boolean;
+  message: string;
+  backup_path: string | null;
+  target_label: string | null;
+}
+
+export interface BackupItem {
+  filename: string;
+  created_at: string;
+  size_bytes: number;
+  db_value: string;
+  level: EnvLevel;
+  badge: string;
+  is_current_same: boolean;
+}
+
+export interface BackupDiffPreview {
+  filename: string;
+  current_db: string;
+  backup_db: string;
+  backup_level: EnvLevel;
+  backup_badge: string;
+  changed_keys: string[];
+  added_keys: string[];
+  removed_keys: string[];
+  is_identical: boolean;
+}
+
+export interface RollbackPreparation {
+  ok: boolean;
+  already_same: boolean;
+  needs_password: boolean;
+  missing_password_config: boolean;
+  snapshot_hash: string;
+  message: string;
+  filename: string;
+  current_db: string;
+  target_db: string;
+  target_level: EnvLevel;
+  target_badge: string;
+}
+
+export interface RollbackResult {
+  ok: boolean;
+  invalid_password: boolean;
+  message: string;
+  pre_rollback_backup: string | null;
+}
+
+export interface OrbDockPayload {
+  dock_edge: string | null;
+  peeked: boolean;
+}

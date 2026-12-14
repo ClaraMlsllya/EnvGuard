@@ -1,0 +1,501 @@
+use crate::backup::count_backups;
+use crate::config::{self, data_dir, load_config, log_path, AppConfig};
+use crate::evaluator::{EnvLevel, EnvMetaPreview};
+use crate::runner::{is_unc_or_wsl_path, parse_wsl_path};
+use crate::watcher::PollOutcome;
+use crate::win_native::screen_alert::ScreenAlertController;
+use chrono::Local;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, Mutex as AsyncMutex, Notify};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnvSnapshot {
+    pub initialized: bool,
+    pub config_error: Option<String>,
+    pub level: EnvLevel,
+    pub badge: String,
+    pub db_value: String,
+    pub db_display: String,
+    pub warnings: Vec<String>,
+    pub risk_warnings: Vec<String>,
+    pub meta: EnvMetaPreview,
+    pub config_cached: bool,
+    pub error_reason: Option<String>,
+    pub synced_at: String,
+    pub is_wsl: bool,
+    pub wsl_distro: Option<String>,
+    pub watch_mode: String,
+    pub busy: bool,
+    pub collapsed: bool,
+    pub alert_muted: bool,
+    pub alert_active: bool,
+    pub alert_border_enabled: bool,
+    pub alert_watermark_enabled: bool,
+    pub alert_watermark_opacity: u8,
+    pub alert_watermark_show_db: bool,
+    pub project_name: String,
+    pub project_path: String,
+    pub env_field: String,
+    pub dev_db: String,
+    pub prod_db: String,
+    pub has_password: bool,
+    pub topmost: bool,
+    pub close_action: String,
+    pub poll_ms: u64,
+    pub php_bin: String,
+    pub auto_collapse_after_switch: bool,
+    pub autostart: bool,
+    pub global_shortcut: String,
+    pub shortcut_active: bool,
+    pub shortcut_error: Option<String>,
+    pub orb_dock: Option<String>,
+    pub orb_peeked: bool,
+    pub backup_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToastPayload {
+    pub text: String,
+    pub kind: String, // "info" | "success" | "warning" | "error"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectedProject {
+    pub name: String,
+    pub path: String,
+    pub current_db: String,
+    pub env_status: String,
+    pub is_wsl: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectResponse {
+    pub ok: bool,
+    pub message: String,
+    pub candidates: Vec<DetectedProject>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SettingsPayload {
+    pub project_path: String,
+    pub dev_db: String,
+    pub prod_db: String,
+    #[serde(default)]
+    pub current_password: String,
+    pub password: String,
+    pub password_confirm: String,
+    pub close_action: String,
+    pub topmost: bool,
+    pub poll_ms: u64,
+    pub php_bin: String,
+    pub auto_collapse_after_switch: bool,
+    #[serde(default)]
+    pub autostart: bool,
+    #[serde(default)]
+    pub global_shortcut: String,
+    #[serde(default = "default_settings_true")]
+    pub alert_border_enabled: bool,
+    #[serde(default = "default_settings_true")]
+    pub alert_watermark_enabled: bool,
+    #[serde(default = "default_settings_opacity")]
+    pub alert_watermark_opacity: u8,
+    #[serde(default = "default_settings_true")]
+    pub alert_watermark_show_db: bool,
+}
+
+fn default_settings_true() -> bool {
+    true
+}
+
+fn default_settings_opacity() -> u8 {
+    15
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrbDockPayload {
+    pub dock_edge: Option<String>,
+    pub peeked: bool,
+}
+
+pub(crate) struct OrbRuntime {
+    pub pos: Option<(i32, i32)>,
+    pub dock_edge: Option<String>,
+    pub dock_anchor: Option<i32>,
+    pub peeked: bool,
+    pub wait_hover_leave: bool,
+    pub dragging: bool,
+    pub drag_offset: (i32, i32),
+}
+
+pub(crate) struct InnerState {
+    pub config: Option<AppConfig>,
+    pub config_error: Option<String>,
+    pub config_gen: u64,
+    pub last_poll: Option<PollOutcome>,
+    pub last_known_level: Option<EnvLevel>,
+    pub last_error_sig: Option<(String, String)>,
+    pub backup_count: usize,
+    pub busy: bool,
+    pub collapsed: bool,
+    pub alert_muted: bool,
+    pub prod_cache_sticky: bool,
+    pub shortcut_active: bool,
+    pub shortcut_error: Option<String>,
+    pub orb: OrbRuntime,
+    pub watcher_handle: Option<tauri::async_runtime::JoinHandle<()>>,
+    pub watcher_force_tx: Option<mpsc::Sender<()>>,
+}
+
+impl InnerState {
+    /// Unified state transition handler shared by watcher, manual switch, rollback, and tray quick-dev.
+    /// Ensures:
+    /// - Leaving Prod immediately clears `alert_muted` so re-entering Prod is never silently unguarded (B09/R2-5);
+    /// - Leaving Prod while `bootstrap/cache/config.php` still exists keeps full-screen alert active
+    ///   (`prod_cache_sticky = true`) until the cache is actually cleared (B06).
+    pub(crate) fn apply_poll_outcome(&mut self, outcome: PollOutcome) -> Option<AppConfig> {
+        let mut cfg_to_persist = None;
+        if outcome.level == EnvLevel::Error {
+            // Transient `.env` read errors must NOT clear sticky production cache alerts or
+            // forget `last_known_level` (so `Prod(muted) -> Error -> Dev` still unmutes on recovery).
+            if self.last_known_level == Some(EnvLevel::Prod) {
+                self.prod_cache_sticky = true;
+            }
+            self.last_poll = Some(outcome);
+            return None;
+        }
+        let prev_valid = self.last_known_level;
+        self.last_known_level = Some(outcome.level);
+
+        if outcome.level == EnvLevel::Prod {
+            self.prod_cache_sticky = false;
+        } else if prev_valid == Some(EnvLevel::Prod) {
+            self.prod_cache_sticky = outcome.config_cached;
+            if self.alert_muted {
+                self.alert_muted = false;
+                if let Some(ref mut c) = self.config {
+                    c.alert_muted = false;
+                    cfg_to_persist = Some(c.clone());
+                }
+            }
+        } else if !outcome.config_cached && self.prod_cache_sticky {
+            self.prod_cache_sticky = false;
+        }
+        self.last_poll = Some(outcome);
+        cfg_to_persist
+    }
+}
+
+pub struct AppState {
+    pub(crate) inner: Mutex<InnerState>,
+    pub(crate) config_io_lock: Mutex<()>,
+    pub(crate) write_lock: AsyncMutex<()>,
+    pub(crate) alert: ScreenAlertController,
+    pub(crate) orb_hover_notify: Arc<Notify>,
+    pub(crate) exiting: AtomicBool,
+    pub(crate) data_dir: PathBuf,
+    pub(crate) log_path: PathBuf,
+}
+
+impl AppState {
+    pub(crate) fn new() -> Self {
+        let dir = data_dir();
+        let lp = log_path();
+        let (cfg, cfg_err) = match load_config(None) {
+            Ok(c) => (c, None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        let initial_backup_count = cfg
+            .as_ref()
+            .map(|c| count_backups(c, &dir))
+            .unwrap_or(0);
+        let (dock_edge, dock_anchor, orb_pos, alert_muted) = if let Some(ref c) = cfg {
+            let pos = match (c.window.orb_x, c.window.orb_y) {
+                (Some(x), Some(y)) => Some((x, y)),
+                _ => None,
+            };
+            (
+                c.window.orb_dock.clone(),
+                c.window.orb_anchor,
+                pos,
+                c.alert_muted,
+            )
+        } else {
+            (None, None, None, false)
+        };
+
+        Self {
+            inner: Mutex::new(InnerState {
+                config: cfg,
+                config_error: cfg_err,
+                config_gen: 0,
+                last_poll: None,
+                last_known_level: None,
+                last_error_sig: None,
+                backup_count: initial_backup_count,
+                busy: false,
+                collapsed: false,
+                alert_muted,
+                prod_cache_sticky: false,
+                shortcut_active: false,
+                shortcut_error: None,
+                orb: OrbRuntime {
+                    pos: orb_pos,
+                    dock_edge,
+                    dock_anchor,
+                    peeked: false,
+                    wait_hover_leave: false,
+                    dragging: false,
+                    drag_offset: (0, 0),
+                },
+                watcher_handle: None,
+                watcher_force_tx: None,
+            }),
+            write_lock: AsyncMutex::new(()),
+            config_io_lock: Mutex::new(()),
+            alert: ScreenAlertController::new(),
+            orb_hover_notify: Arc::new(Notify::new()),
+            exiting: AtomicBool::new(false),
+            data_dir: dir,
+            log_path: lp,
+        }
+    }
+
+    pub(crate) fn wake_orb_hover(&self) {
+        self.orb_hover_notify.notify_one();
+    }
+
+    /// Build a pure in-memory UI snapshot without performing any filesystem or WSL I/O under lock.
+    pub(crate) fn build_snapshot(&self) -> EnvSnapshot {
+        let guard = self.inner.lock().unwrap();
+        let Some(ref cfg) = guard.config else {
+            return EnvSnapshot {
+                initialized: false,
+                config_error: guard.config_error.clone(),
+                level: EnvLevel::Unknown,
+                badge: "首次配置".to_string(),
+                db_value: String::new(),
+                db_display: "—".to_string(),
+                warnings: Vec::new(),
+                risk_warnings: Vec::new(),
+                meta: EnvMetaPreview::default(),
+                config_cached: false,
+                error_reason: guard.config_error.clone(),
+                synced_at: Local::now().format("%H:%M:%S").to_string(),
+                is_wsl: false,
+                wsl_distro: None,
+                watch_mode: "poll".to_string(),
+                busy: guard.busy,
+                collapsed: guard.collapsed,
+                alert_muted: guard.alert_muted,
+                alert_active: self.alert.is_visible(),
+                alert_border_enabled: true,
+                alert_watermark_enabled: true,
+                alert_watermark_opacity: 15,
+                alert_watermark_show_db: true,
+                project_name: "未配置项目".to_string(),
+                project_path: String::new(),
+                env_field: "DB_DATABASE".to_string(),
+                dev_db: config::DEFAULT_DEV_DB.to_string(),
+                prod_db: config::DEFAULT_PROD_DB.to_string(),
+                has_password: false,
+                topmost: true,
+                close_action: "exit".to_string(),
+                poll_ms: 500,
+                php_bin: "php".to_string(),
+                auto_collapse_after_switch: true,
+                autostart: false,
+                global_shortcut: "Alt+Shift+E".to_string(),
+                shortcut_active: guard.shortcut_active,
+                shortcut_error: guard.shortcut_error.clone(),
+                orb_dock: None,
+                orb_peeked: false,
+                backup_count: 0,
+            };
+        };
+
+        let wsl_info = parse_wsl_path(&cfg.project.path);
+        let is_remote = is_unc_or_wsl_path(&cfg.project.path);
+
+        let (
+            level,
+            badge,
+            db_value,
+            db_display,
+            mut warnings,
+            risk_warnings,
+            meta,
+            config_cached,
+            error_reason,
+            synced_at,
+        ) = if let Some(ref poll) = guard.last_poll {
+            (
+                poll.level,
+                poll.badge.clone(),
+                poll.db_value.clone(),
+                poll.db_display.clone(),
+                poll.warnings.clone(),
+                poll.risk_warnings.clone(),
+                poll.meta.clone(),
+                poll.config_cached,
+                poll.error_reason.clone(),
+                poll.synced_at.clone(),
+            )
+        } else {
+            (
+                EnvLevel::Unknown,
+                "加载中…".to_string(),
+                String::new(),
+                "—".to_string(),
+                Vec::new(),
+                Vec::new(),
+                EnvMetaPreview::default(),
+                false,
+                None,
+                Local::now().format("%H:%M:%S").to_string(),
+            )
+        };
+
+        if guard.prod_cache_sticky && level != EnvLevel::Prod {
+            warnings.insert(
+                0,
+                "⚠ 离开生产后配置缓存仍未清除，Laravel 可能仍在连接生产库（警示保持中）"
+                    .to_string(),
+            );
+        }
+
+        EnvSnapshot {
+            initialized: true,
+            config_error: None,
+            level,
+            badge,
+            db_value,
+            db_display,
+            warnings,
+            risk_warnings,
+            meta,
+            config_cached,
+            error_reason,
+            synced_at,
+            is_wsl: wsl_info.is_some(),
+            wsl_distro: wsl_info.map(|w| w.distro),
+            watch_mode: if is_remote {
+                "poll".to_string()
+            } else {
+                "notify".to_string()
+            },
+            busy: guard.busy,
+            collapsed: guard.collapsed,
+            alert_muted: guard.alert_muted,
+            alert_active: self.alert.is_visible(),
+            alert_border_enabled: cfg.alert_border_enabled,
+            alert_watermark_enabled: cfg.alert_watermark_enabled,
+            alert_watermark_opacity: cfg.alert_watermark_opacity,
+            alert_watermark_show_db: cfg.alert_watermark_show_db,
+            project_name: cfg.project.name.clone(),
+            project_path: cfg.project.path.clone(),
+            env_field: cfg.project.env_field.clone(),
+            dev_db: cfg.project.primary_dev(),
+            prod_db: cfg.project.primary_prod(),
+            has_password: cfg.has_password(),
+            topmost: cfg.window.topmost,
+            close_action: cfg.close_action.clone(),
+            poll_ms: cfg.poll_ms,
+            php_bin: cfg.php_bin.clone(),
+            auto_collapse_after_switch: cfg.auto_collapse_after_switch,
+            autostart: cfg.autostart,
+            global_shortcut: cfg.global_shortcut.clone(),
+            shortcut_active: guard.shortcut_active,
+            shortcut_error: guard.shortcut_error.clone(),
+            orb_dock: guard.orb.dock_edge.clone(),
+            orb_peeked: guard.orb.peeked,
+            backup_count: guard.backup_count,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evaluator::EnvMetaPreview;
+
+    fn sample_poll(level: EnvLevel, config_cached: bool) -> PollOutcome {
+        PollOutcome {
+            level,
+            badge: level.short_label().to_string(),
+            db_value: "db".to_string(),
+            db_display: "db".to_string(),
+            warnings: Vec::new(),
+            risk_warnings: Vec::new(),
+            meta: EnvMetaPreview::default(),
+            config_cached,
+            error_reason: None,
+            synced_at: "12:00:00".to_string(),
+            raw_bytes: None,
+        }
+    }
+
+    fn blank_inner(alert_muted: bool) -> InnerState {
+        InnerState {
+            config: None,
+            config_error: None,
+            config_gen: 0,
+            last_poll: None,
+            last_known_level: None,
+            last_error_sig: None,
+            backup_count: 0,
+            busy: false,
+            collapsed: false,
+            alert_muted,
+            prod_cache_sticky: false,
+            shortcut_active: false,
+            shortcut_error: None,
+            orb: OrbRuntime {
+                pos: None,
+                dock_edge: None,
+                dock_anchor: None,
+                peeked: false,
+                wait_hover_leave: false,
+                dragging: false,
+                drag_offset: (0, 0),
+            },
+            watcher_handle: None,
+            watcher_force_tx: None,
+        }
+    }
+
+    #[test]
+    fn test_leave_prod_auto_unmutes_alert_and_honors_sticky_config_cache() {
+        // Case 1 (B09): Leaving Prod with no config cache immediately unmutes alert
+        let mut s = blank_inner(true);
+        s.apply_poll_outcome(sample_poll(EnvLevel::Prod, false));
+        assert!(s.alert_muted);
+        s.apply_poll_outcome(sample_poll(EnvLevel::Dev, false));
+        assert!(!s.alert_muted);
+        assert!(!s.prod_cache_sticky);
+
+        // Case 2 (B06 + R2-5): Leaving Prod while muted AND config cache exists must immediately
+        // unmute alert AND keep sticky alert active until cache clears.
+        let mut s2 = blank_inner(true);
+        s2.apply_poll_outcome(sample_poll(EnvLevel::Prod, true));
+        s2.apply_poll_outcome(sample_poll(EnvLevel::Dev, true));
+        assert!(!s2.alert_muted);
+        assert!(s2.prod_cache_sticky);
+        // Once config:clear removes bootstrap/cache/config.php, sticky alert clears
+        s2.apply_poll_outcome(sample_poll(EnvLevel::Dev, false));
+        assert!(!s2.prod_cache_sticky);
+
+        // Case 3 (R3-5): Prod(muted) -> Error -> Dev must preserve sticky alert across Error
+        // and still auto-unmute once recovering to Dev.
+        let mut s3 = blank_inner(true);
+        s3.apply_poll_outcome(sample_poll(EnvLevel::Prod, false));
+        s3.apply_poll_outcome(sample_poll(EnvLevel::Error, false));
+        assert!(s3.prod_cache_sticky);
+        assert!(s3.alert_muted);
+        s3.apply_poll_outcome(sample_poll(EnvLevel::Dev, false));
+        assert!(!s3.alert_muted);
+        assert!(!s3.prod_cache_sticky);
+    }
+}

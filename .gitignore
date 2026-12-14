@@ -1,0 +1,20 @@
+# Runtime user data (portable mode)
+config.json
+switch.log
+switch.log.1
+crash.log
+backups/
+
+# Build & dependencies
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Legacy Python artifacts (if any remain locally)
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+build/
+*.spec

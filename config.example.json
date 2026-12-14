@@ -1,0 +1,28 @@
+{
+  "poll_ms": 500,
+  "php_bin": "php",
+  "close_action": "exit",
+  "window": {
+    "x": null,
+    "y": null,
+    "topmost": true
+  },
+  "project": {
+    "name": "my-laravel-app",
+    "path": "\\\\wsl.localhost\\Ubuntu-22.04\\home\\dev\\projects\\my-laravel-app",
+    "env_field": "DB_DATABASE",
+    "dev_values": [
+      "app_dev"
+    ],
+    "prod_values": [
+      "app_prod"
+    ],
+    "post_switch_commands": [
+      [
+        "php",
+        "artisan",
+        "config:clear"
+      ]
+    ]
+  }
+}

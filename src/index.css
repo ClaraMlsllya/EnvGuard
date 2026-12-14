@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
+
+  .font-mono-code {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Custom thin dark scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* Production smooth breathing glow on main card */
+@keyframes prod-border-glow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px rgba(255, 77, 77, 0.45), 0 0 22px -6px rgba(255, 45, 45, 0.35);
+    border-color: rgba(255, 77, 77, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 1.5px rgba(255, 23, 68, 0.9), 0 0 32px -4px rgba(255, 23, 68, 0.65);
+    border-color: rgba(255, 23, 68, 0.95);
+  }
+}
+
+.prod-card-pulse {
+  animation: prod-border-glow 2s ease-in-out infinite;
+}
+
+/* Hazard stripe bar for production mode */
+.hazard-stripe {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(255, 59, 59, 0.85),
+    rgba(255, 59, 59, 0.85) 8px,
+    rgba(95, 16, 16, 0.9) 8px,
+    rgba(95, 16, 16, 0.9) 16px
+  );
+}
+
+/* Password error shake animation */
+@keyframes shake-x {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.animate-shake {
+  animation: shake-x 0.32s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* Elegant expanding radar ring for production orb */
+@keyframes orb-radar {
+  0% {
+    transform: scale(0.96);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.orb-radar-ring {
+  animation: orb-radar 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Subtle breathing dot for status indicator */
+@keyframes dot-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.86);
+  }
+}
+
+.orb-dot-breathe {
+  animation: dot-breathe 2.4s ease-in-out infinite;
+}

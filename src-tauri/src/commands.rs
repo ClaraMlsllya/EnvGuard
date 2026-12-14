@@ -1,0 +1,724 @@
+use crate::backup::{
+    count_backups, execute_rollback, list_backups, prepare_rollback, preview_backup_diff,
+    BackupDiffPreview, BackupItem, RollbackPreparation, RollbackResult,
+};
+use crate::config::{
+    default_config, find_laravel_roots, save_config, set_switch_password, verify_switch_password,
+};
+use crate::env_io::{backup_folder_for_project, read_bytes};
+use crate::evaluator::{display_value, normalize, parse_env, EnvLevel};
+use crate::log::{log_rollback, log_switch};
+use crate::orb::do_collapse_to_orb;
+use crate::runner::parse_wsl_path;
+use crate::state::{AppState, DetectResponse, DetectedProject, EnvSnapshot, SettingsPayload};
+use crate::switcher::{execute_switch, prepare_switch, SwitchPreparation, SwitchResult};
+use crate::tray::MENU_TOGGLE_ALERT;
+use crate::watcher::evaluate_once;
+use crate::{
+    apply_autostart, apply_global_shortcut, do_exit_app, emit_toast, handle_native_menu_action,
+    open_system_folder, restart_watcher, spawn_config_clear_command, spawn_post_switch_commands,
+    sync_side_effects_and_emit, trigger_watcher_refresh,
+};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Manager, State};
+
+/// Update index 0 of a configured DB list while preserving any additional user-configured values
+/// from `config.json` (deduplicated).
+fn merge_primary_value(existing: &[String], primary: String) -> Vec<String> {
+    let mut out = vec![primary.clone()];
+    for item in existing.iter().skip(1) {
+        let trimmed = item.trim();
+        if !trimmed.is_empty() && trimmed != primary && !out.iter().any(|v| v == trimmed) {
+            out.push(trimmed.to_string());
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub fn get_initial_state(state: State<'_, Arc<AppState>>) -> EnvSnapshot {
+    state.build_snapshot()
+}
+
+#[tauri::command]
+pub async fn detect_laravel_projects(path: String) -> DetectResponse {
+    tokio::task::spawn_blocking(move || detect_laravel_projects_sync(&path))
+        .await
+        .unwrap_or_else(|e| DetectResponse {
+            ok: false,
+            message: format!("检测失败：{}", e),
+            candidates: Vec::new(),
+        })
+}
+
+fn detect_laravel_projects_sync(path: &str) -> DetectResponse {
+    let raw = path.trim();
+    if raw.is_empty() {
+        return DetectResponse {
+            ok: false,
+            message: "请选择 Laravel 项目目录。".to_string(),
+            candidates: Vec::new(),
+        };
+    }
+    let root = Path::new(raw);
+    if !root.is_dir() {
+        return DetectResponse {
+            ok: false,
+            message: "目录不存在或无法访问。".to_string(),
+            candidates: Vec::new(),
+        };
+    }
+
+    let roots = if root.join(".env").is_file() {
+        vec![root.to_path_buf()]
+    } else {
+        find_laravel_roots(root)
+    };
+
+    if roots.is_empty() {
+        return DetectResponse {
+            ok: false,
+            message: "当前目录及一级子目录未发现 .env 或 artisan；请选择 Laravel 项目根目录。"
+                .to_string(),
+            candidates: Vec::new(),
+        };
+    }
+
+    let mut candidates = Vec::new();
+    for cand in roots {
+        let name = cand
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("MyApp")
+            .to_string();
+        let path_str = cand.display().to_string();
+        let read = read_bytes(&cand.join(".env"));
+        let (current_db, env_status) = match (read.missing, read.data.as_deref()) {
+            (false, Some(bytes)) => {
+                let parsed = parse_env(bytes);
+                if let Some(env) = parsed.env {
+                    let db = normalize(env.get("DB_DATABASE").map(String::as_str));
+                    (display_value(Some(&db)), "ok".to_string())
+                } else {
+                    (
+                        "(解析失败)".to_string(),
+                        parsed.error.unwrap_or_else(|| "解析失败".to_string()),
+                    )
+                }
+            }
+            _ => (
+                "(缺失)".to_string(),
+                read.error.unwrap_or_else(|| "找不到 .env".to_string()),
+            ),
+        };
+        candidates.push(DetectedProject {
+            name,
+            path: path_str.clone(),
+            current_db,
+            env_status,
+            is_wsl: parse_wsl_path(&path_str).is_some(),
+        });
+    }
+
+    let msg = if candidates.len() == 1 {
+        format!("已定位项目：{}", candidates[0].name)
+    } else {
+        format!("检测到 {} 个 Laravel 项目，请点击选择：", candidates.len())
+    };
+
+    DetectResponse {
+        ok: true,
+        message: msg,
+        candidates,
+    }
+}
+
+#[tauri::command]
+pub async fn save_settings(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    payload: SettingsPayload,
+) -> Result<EnvSnapshot, String> {
+    let raw_path = payload.project_path.trim().to_string();
+    if raw_path.is_empty() {
+        return Err("请选择 Laravel 项目目录。".to_string());
+    }
+
+    let dev_db = payload.dev_db.trim().to_string();
+    let prod_db = payload.prod_db.trim().to_string();
+    if dev_db.is_empty() || prod_db.is_empty() {
+        return Err("开发库名和生产库名不能为空。".to_string());
+    }
+    if dev_db == prod_db {
+        return Err("开发库名和生产库名不能相同。".to_string());
+    }
+
+    // Run potentially slow WSL/network filesystem validation on the blocking pool
+    let resolved_root = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
+        let root = Path::new(&raw_path);
+        if !root.is_dir() {
+            return Err("目录不存在。".to_string());
+        }
+        let resolved = if root.join(".env").is_file() {
+            root.to_path_buf()
+        } else {
+            let candidates = find_laravel_roots(root);
+            if candidates.len() == 1 {
+                candidates[0].clone()
+            } else if candidates.len() > 1 {
+                return Err("检测到多个 Laravel 项目，请先在检测列表中选择一个具体目录。".to_string());
+            } else {
+                return Err("所选目录下未找到 .env 或 artisan。".to_string());
+            }
+        };
+
+        let read = read_bytes(&resolved.join(".env"));
+        if read.missing || read.error.is_some() || read.data.is_none() {
+            return Err(format!(
+                "当前 .env 不可用：{}",
+                read.error.unwrap_or_else(|| "找不到 .env".to_string())
+            ));
+        }
+        let parsed = parse_env(read.data.as_ref().unwrap());
+        if parsed.error.is_some() || parsed.env.is_none() {
+            return Err(format!(
+                "当前 .env 无法解析：{}",
+                parsed.error.unwrap_or_else(|| "解析失败".to_string())
+            ));
+        }
+        Ok(resolved)
+    })
+    .await
+    .map_err(|e| format!("校验项目目录失败：{}", e))??;
+
+    // Serialize project/settings updates against in-flight .env switch/rollback operations (B08)
+    let _write_guard = state.write_lock.lock().await;
+
+    let mut next_cfg = {
+        let g = state.inner.lock().unwrap();
+        g.config
+            .clone()
+            .unwrap_or_else(|| default_config(&resolved_root.display().to_string()))
+    };
+
+    let project_name = resolved_root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("MyApp")
+        .to_string();
+
+    next_cfg.project.name = project_name;
+    next_cfg.project.path = resolved_root.display().to_string();
+    // Preserve custom `env_field` configured in config.json; only default when empty.
+    if next_cfg.project.env_field.trim().is_empty() {
+        next_cfg.project.env_field = "DB_DATABASE".to_string();
+    }
+    // Preserve any extra dev_values / prod_values beyond index 0 configured in config.json.
+    let next_dev_values = merge_primary_value(&next_cfg.project.dev_values, dev_db);
+    let next_prod_values = merge_primary_value(&next_cfg.project.prod_values, prod_db);
+    let dev_set: HashSet<&str> = next_dev_values.iter().map(String::as_str).collect();
+    if next_prod_values.iter().any(|p| dev_set.contains(p.as_str())) {
+        return Err("开发库名列表与生产库名列表存在重叠，请检查。".to_string());
+    }
+    next_cfg.project.dev_values = next_dev_values;
+    next_cfg.project.prod_values = next_prod_values;
+
+    let existing_pwd = next_cfg.has_password();
+    if payload.password.is_empty() && payload.password_confirm.is_empty() {
+        if !existing_pwd {
+            return Err("首次使用请设置生产切换密码（至少 4 位）。".to_string());
+        }
+    } else {
+        if existing_pwd {
+            if payload.current_password.is_empty() {
+                return Err("修改已有切换密码前，请先输入当前密码。".to_string());
+            }
+            if !verify_switch_password(&next_cfg, &payload.current_password) {
+                return Err("当前切换密码不正确。".to_string());
+            }
+        }
+        if payload.password != payload.password_confirm {
+            return Err("两次输入的新切换密码不一致。".to_string());
+        }
+        if payload.password.chars().count() < 4 {
+            return Err("切换密码至少 4 位。".to_string());
+        }
+        set_switch_password(&mut next_cfg, &payload.password);
+    }
+
+    next_cfg.close_action = if payload.close_action == "minimize" {
+        "minimize".to_string()
+    } else {
+        "exit".to_string()
+    };
+    next_cfg.window.topmost = payload.topmost;
+    next_cfg.poll_ms = payload.poll_ms.clamp(100, 5000);
+    next_cfg.php_bin = if payload.php_bin.trim().is_empty() {
+        "php".to_string()
+    } else {
+        payload.php_bin.trim().to_string()
+    };
+    next_cfg.auto_collapse_after_switch = payload.auto_collapse_after_switch;
+    next_cfg.autostart = payload.autostart;
+    next_cfg.global_shortcut = payload.global_shortcut.trim().to_string();
+    next_cfg.alert_border_enabled = payload.alert_border_enabled;
+    next_cfg.alert_watermark_enabled = payload.alert_watermark_enabled;
+    next_cfg.alert_watermark_opacity = payload.alert_watermark_opacity.clamp(5, 40);
+    next_cfg.alert_watermark_show_db = payload.alert_watermark_show_db;
+
+    // Serialize all config.json persistence with tray/topmost/orb-drag saves via `config_io_lock` (R3-7).
+    // Stop old watcher first, sync live runtime fields into `next_cfg`, write disk while holding
+    // `config_io_lock`, and commit in-memory state only after disk save succeeds (zero lost state on error).
+    let backup_count = count_backups(&next_cfg, &state.data_dir);
+    let _cfg_io = state.config_io_lock.lock().unwrap();
+    let same_project = {
+        let mut g = state.inner.lock().unwrap();
+        if let Some(handle) = g.watcher_handle.take() {
+            handle.abort();
+        }
+        g.watcher_force_tx = None;
+        g.config_gen = g.config_gen.wrapping_add(1);
+        next_cfg.alert_muted = g.alert_muted;
+        if let Some((ox, oy)) = g.orb.pos {
+            next_cfg.window.orb_x = Some(ox);
+            next_cfg.window.orb_y = Some(oy);
+        }
+        next_cfg.window.orb_dock = g.orb.dock_edge.clone();
+        next_cfg.window.orb_anchor = g.orb.dock_anchor;
+        if let Some(ref prev) = g.config {
+            next_cfg.window.x = prev.window.x;
+            next_cfg.window.y = prev.window.y;
+            next_cfg.window.width = prev.window.width;
+            next_cfg.window.height = prev.window.height;
+        }
+        g.config
+            .as_ref()
+            .map(|c| c.project.path == next_cfg.project.path)
+            .unwrap_or(false)
+    };
+
+    if let Err(err) = save_config(&next_cfg, None) {
+        drop(_cfg_io);
+        restart_watcher(&app);
+        return Err(format!("保存配置失败：{}", err));
+    }
+
+    {
+        let mut g = state.inner.lock().unwrap();
+        g.config = Some(next_cfg.clone());
+        g.config_error = None;
+        g.last_poll = None;
+        g.last_error_sig = None;
+        if !same_project {
+            g.prod_cache_sticky = false;
+            g.last_known_level = None;
+        }
+        g.backup_count = backup_count;
+    }
+    drop(_cfg_io);
+
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.set_always_on_top(next_cfg.window.topmost);
+    }
+
+    // Apply OS-level side effects only AFTER `config.json` has been persisted and committed
+    let shortcut_err = apply_global_shortcut(&app, &next_cfg.global_shortcut);
+    if let Err(err) = apply_autostart(&app, next_cfg.autostart) {
+        emit_toast(&app, format!("⚠ 开机自启设置失败：{}", err), "warning");
+    }
+
+    restart_watcher(&app);
+    if let Some(err) = shortcut_err {
+        emit_toast(&app, format!("配置已保存，但快捷键未生效：{}", err), "warning");
+    } else {
+        emit_toast(&app, "配置已保存", "success");
+    }
+    Ok(state.build_snapshot())
+}
+
+#[tauri::command]
+pub async fn cmd_prepare_switch(
+    state: State<'_, Arc<AppState>>,
+    target_kind: String,
+) -> Result<SwitchPreparation, String> {
+    let cfg = state
+        .inner
+        .lock()
+        .unwrap()
+        .config
+        .clone()
+        .ok_or_else(|| "尚未配置项目".to_string())?;
+    let res = tokio::task::spawn_blocking(move || prepare_switch(&cfg, &target_kind))
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn cmd_execute_switch(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    target_kind: String,
+    password: Option<String>,
+    expected_hash: String,
+) -> Result<SwitchResult, String> {
+    let _guard = state.write_lock.lock().await;
+    let (cfg, cfg_gen) = {
+        let mut g = state.inner.lock().unwrap();
+        let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
+        g.busy = true;
+        (cfg, g.config_gen)
+    };
+    sync_side_effects_and_emit(&app);
+
+    let cfg_exec = cfg.clone();
+    let target_exec = target_kind.clone();
+    let dir = state.data_dir.clone();
+    let (res, next_outcome, next_backup_count) = tokio::task::spawn_blocking(move || {
+        let res = execute_switch(
+            &cfg_exec,
+            &target_exec,
+            password.as_deref(),
+            &expected_hash,
+            &dir,
+        );
+        let outcome = if res.ok {
+            Some(evaluate_once(&cfg_exec))
+        } else {
+            None
+        };
+        let bcount = count_backups(&cfg_exec, &dir);
+        (res, outcome, bcount)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let post_switch_cached = next_outcome
+        .as_ref()
+        .map(|o| o.config_cached)
+        .unwrap_or(false);
+    let needs_persist = {
+        let mut g = state.inner.lock().unwrap();
+        g.busy = false;
+        if g.config_gen == cfg_gen {
+            g.backup_count = next_backup_count;
+            next_outcome
+                .and_then(|outcome| g.apply_poll_outcome(outcome))
+                .is_some()
+        } else {
+            false
+        }
+    };
+    if needs_persist {
+        let _cfg_io = state.config_io_lock.lock().unwrap();
+        let latest = {
+            let g = state.inner.lock().unwrap();
+            if g.config_gen == cfg_gen {
+                g.config.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(cfg_save) = latest {
+            let _ = save_config(&cfg_save, None);
+        }
+    }
+
+    let label = if target_kind == "prod" { "生产" } else { "开发" };
+    log_switch(
+        &state.log_path,
+        &cfg.project.name,
+        "当前 .env",
+        label,
+        res.ok,
+        &res.message,
+    );
+
+    sync_side_effects_and_emit(&app);
+
+    if res.ok {
+        emit_toast(&app, format!("已切换到 {} 环境", label), "success");
+        // Always refresh watcher baseline even when post_switch_commands is empty (R3-6)
+        trigger_watcher_refresh(&app);
+        spawn_post_switch_commands(app.clone(), cfg.clone());
+        // If Laravel config cache is still present, keep main window open so cache-clear status
+        // or failures are clearly visible instead of hiding behind the orb (B06).
+        if cfg.auto_collapse_after_switch && !post_switch_cached {
+            let app_collapse = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(260)).await;
+                let can_collapse = {
+                    let st = app_collapse.state::<Arc<AppState>>();
+                    let g = st.inner.lock().unwrap();
+                    !st.exiting.load(Ordering::Relaxed)
+                        && !g.busy
+                        && !g.collapsed
+                        && !g.prod_cache_sticky
+                        && g.last_poll
+                            .as_ref()
+                            .map(|p| p.level != EnvLevel::Error && !p.config_cached)
+                            .unwrap_or(false)
+                };
+                if can_collapse {
+                    do_collapse_to_orb(&app_collapse);
+                }
+            });
+        }
+    }
+
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn cmd_run_config_clear(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    let cfg = state
+        .inner
+        .lock()
+        .unwrap()
+        .config
+        .clone()
+        .ok_or_else(|| "尚未配置项目".to_string())?;
+    emit_toast(&app, "正在执行 php artisan config:clear…", "info");
+    spawn_config_clear_command(app, cfg);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn cmd_list_backups(state: State<'_, Arc<AppState>>) -> Result<Vec<BackupItem>, String> {
+    let (cfg, cfg_gen) = {
+        let g = state.inner.lock().unwrap();
+        let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
+        (cfg, g.config_gen)
+    };
+    let dir = state.data_dir.clone();
+    let items = tokio::task::spawn_blocking(move || list_backups(&cfg, &dir))
+        .await
+        .map_err(|e| e.to_string())?;
+    {
+        let mut g = state.inner.lock().unwrap();
+        if g.config_gen == cfg_gen {
+            g.backup_count = items.len();
+        }
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub async fn cmd_preview_backup(
+    state: State<'_, Arc<AppState>>,
+    filename: String,
+) -> Result<BackupDiffPreview, String> {
+    let cfg = state
+        .inner
+        .lock()
+        .unwrap()
+        .config
+        .clone()
+        .ok_or_else(|| "尚未配置项目".to_string())?;
+    let dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || preview_backup_diff(&cfg, &dir, &filename))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn cmd_prepare_rollback(
+    state: State<'_, Arc<AppState>>,
+    filename: String,
+) -> Result<RollbackPreparation, String> {
+    let cfg = state
+        .inner
+        .lock()
+        .unwrap()
+        .config
+        .clone()
+        .ok_or_else(|| "尚未配置项目".to_string())?;
+    let dir = state.data_dir.clone();
+    tokio::task::spawn_blocking(move || prepare_rollback(&cfg, &dir, &filename))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn cmd_execute_rollback(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    filename: String,
+    password: Option<String>,
+    expected_hash: String,
+) -> Result<RollbackResult, String> {
+    let _guard = state.write_lock.lock().await;
+    let (cfg, cfg_gen) = {
+        let mut g = state.inner.lock().unwrap();
+        let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
+        g.busy = true;
+        (cfg, g.config_gen)
+    };
+    sync_side_effects_and_emit(&app);
+
+    let cfg_exec = cfg.clone();
+    let fname = filename.clone();
+    let dir = state.data_dir.clone();
+    let (res, next_outcome, next_backup_count) = tokio::task::spawn_blocking(move || {
+        let res = execute_rollback(
+            &cfg_exec,
+            &dir,
+            &fname,
+            password.as_deref(),
+            &expected_hash,
+        );
+        let outcome = if res.ok {
+            Some(evaluate_once(&cfg_exec))
+        } else {
+            None
+        };
+        let bcount = count_backups(&cfg_exec, &dir);
+        (res, outcome, bcount)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    let needs_persist = {
+        let mut g = state.inner.lock().unwrap();
+        g.busy = false;
+        if g.config_gen == cfg_gen {
+            g.backup_count = next_backup_count;
+            next_outcome
+                .and_then(|outcome| g.apply_poll_outcome(outcome))
+                .is_some()
+        } else {
+            false
+        }
+    };
+    if needs_persist {
+        let _cfg_io = state.config_io_lock.lock().unwrap();
+        let latest = {
+            let g = state.inner.lock().unwrap();
+            if g.config_gen == cfg_gen {
+                g.config.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(cfg_save) = latest {
+            let _ = save_config(&cfg_save, None);
+        }
+    }
+
+    log_rollback(&state.log_path, &cfg.project.name, &filename, res.ok, &res.message);
+    sync_side_effects_and_emit(&app);
+
+    if res.ok {
+        emit_toast(&app, format!("已成功回滚至 {}", filename), "success");
+        trigger_watcher_refresh(&app);
+        spawn_post_switch_commands(app, cfg);
+    }
+
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn cmd_open_folder(state: State<'_, Arc<AppState>>, kind: String) -> Result<(), String> {
+    let cfg = state
+        .inner
+        .lock()
+        .unwrap()
+        .config
+        .clone()
+        .ok_or_else(|| "尚未配置项目".to_string())?;
+    let path = match kind.as_str() {
+        "backups" => backup_folder_for_project(&state.data_dir, &cfg.project.name, &cfg.project.path),
+        _ => PathBuf::from(&cfg.project.path),
+    };
+    open_system_folder(&path)
+}
+
+#[tauri::command]
+pub fn cmd_toggle_topmost(app: AppHandle, state: State<'_, Arc<AppState>>) -> bool {
+    let _cfg_io = state.config_io_lock.lock().unwrap();
+    let (next, cfg_save) = {
+        let mut g = state.inner.lock().unwrap();
+        if let Some(ref mut cfg) = g.config {
+            cfg.window.topmost = !cfg.window.topmost;
+            (cfg.window.topmost, Some(cfg.clone()))
+        } else {
+            (true, None)
+        }
+    };
+    if let Some(cfg) = cfg_save {
+        let _ = save_config(&cfg, None);
+    }
+    drop(_cfg_io);
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.set_always_on_top(next);
+    }
+    sync_side_effects_and_emit(&app);
+    next
+}
+
+#[tauri::command]
+pub fn cmd_toggle_alert_mute(app: AppHandle) {
+    handle_native_menu_action(&app, MENU_TOGGLE_ALERT);
+}
+
+#[tauri::command]
+pub fn cmd_hide_to_tray(app: AppHandle) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.hide();
+    }
+    sync_side_effects_and_emit(&app);
+}
+
+#[tauri::command]
+pub fn cmd_handle_close_button(app: AppHandle, state: State<'_, Arc<AppState>>) {
+    let close_action = state
+        .inner
+        .lock()
+        .unwrap()
+        .config
+        .as_ref()
+        .map(|c| c.close_action.clone())
+        .unwrap_or_else(|| "exit".to_string());
+    if close_action == "minimize" {
+        cmd_hide_to_tray(app);
+    } else {
+        do_exit_app(&app);
+    }
+}
+
+#[tauri::command]
+pub fn cmd_exit_app(app: AppHandle) {
+    do_exit_app(&app);
+}
+
+#[tauri::command]
+pub fn cmd_refresh_now(app: AppHandle) {
+    trigger_watcher_refresh(&app);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_merge_primary_value_preserves_extra_entries_without_duplicates() {
+        let existing = vec![
+            "old_dev".to_string(),
+            "dev_extra_1".to_string(),
+            "new_dev".to_string(),
+            "dev_extra_2".to_string(),
+        ];
+        assert_eq!(
+            merge_primary_value(&existing, "new_dev".to_string()),
+            vec!["new_dev", "dev_extra_1", "dev_extra_2"]
+        );
+    }
+}
