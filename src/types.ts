@@ -43,12 +43,15 @@ export interface EnvSnapshot {
   php_bin: string;
   auto_collapse_after_switch: boolean;
   autostart: boolean;
+  auto_check_updates: boolean;
   global_shortcut: string;
   shortcut_active: boolean;
   shortcut_error: string | null;
   orb_dock: string | null;
   orb_peeked: boolean;
   backup_count: number;
+  app_version: string;
+  is_portable: boolean;
 }
 
 export interface ToastPayload {
@@ -83,6 +86,7 @@ export interface SettingsPayload {
   php_bin: string;
   auto_collapse_after_switch: boolean;
   autostart: boolean;
+  auto_check_updates: boolean;
   global_shortcut: string;
   alert_border_enabled: boolean;
   alert_watermark_enabled: boolean;
@@ -163,4 +167,21 @@ export interface RollbackResult {
 export interface OrbDockPayload {
   dock_edge: string | null;
   peeked: boolean;
+}
+
+export interface UpdateInfo {
+  available: boolean;
+  current_version: string;
+  latest_version: string | null;
+  notes: string | null;
+  pub_date: string | null;
+  release_url: string;
+  can_auto_install: boolean;
+}
+
+export interface UpdateProgressPayload {
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+  phase: "downloading" | "verifying" | "installing" | string;
 }

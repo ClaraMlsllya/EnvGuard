@@ -47,6 +47,9 @@ pub struct EnvSnapshot {
     pub poll_ms: u64,
     pub php_bin: String,
     pub auto_collapse_after_switch: bool,
+    pub auto_check_updates: bool,
+    pub app_version: String,
+    pub is_portable: bool,
     pub autostart: bool,
     pub global_shortcut: String,
     pub shortcut_active: bool,
@@ -92,6 +95,8 @@ pub struct SettingsPayload {
     pub poll_ms: u64,
     pub php_bin: String,
     pub auto_collapse_after_switch: bool,
+    #[serde(default = "default_settings_true")]
+    pub auto_check_updates: bool,
     #[serde(default)]
     pub autostart: bool,
     #[serde(default)]
@@ -306,6 +311,9 @@ impl AppState {
                 poll_ms: 500,
                 php_bin: "php".to_string(),
                 auto_collapse_after_switch: true,
+                auto_check_updates: true,
+                app_version: env!("CARGO_PKG_VERSION").to_string(),
+                is_portable: !config::is_installed_edition(),
                 autostart: false,
                 global_shortcut: "Alt+Shift+E".to_string(),
                 shortcut_active: guard.shortcut_active,
@@ -405,6 +413,9 @@ impl AppState {
             poll_ms: cfg.poll_ms,
             php_bin: cfg.php_bin.clone(),
             auto_collapse_after_switch: cfg.auto_collapse_after_switch,
+            auto_check_updates: cfg.auto_check_updates,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            is_portable: !config::is_installed_edition(),
             autostart: cfg.autostart,
             global_shortcut: cfg.global_shortcut.clone(),
             shortcut_active: guard.shortcut_active,

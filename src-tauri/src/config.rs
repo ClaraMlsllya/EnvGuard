@@ -7,6 +7,7 @@ use sha2::Sha256;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 
@@ -156,6 +157,8 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub auto_collapse_after_switch: bool,
     #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
     pub alert_border_enabled: bool,
     #[serde(default = "default_true")]
     pub alert_watermark_enabled: bool,
@@ -196,6 +199,7 @@ pub fn default_config(project_path: &str) -> AppConfig {
         switch_password_hash: String::new(),
         switch_password_salt: String::new(),
         auto_collapse_after_switch: true,
+        auto_check_updates: true,
         alert_border_enabled: true,
         alert_watermark_enabled: true,
         alert_watermark_opacity: default_watermark_opacity(),
@@ -306,31 +310,218 @@ pub fn app_dir() -> PathBuf {
 }
 
 #[cfg(target_os = "windows")]
-fn is_installed_app_dir(dir: &Path) -> bool {
-    // Tauri NSIS installer always places `uninstall.exe` in the chosen install folder
-    // (including custom user-selected directories), whereas portable single-file `.exe` does not.
-    if dir.join("uninstall.exe").is_file() {
+fn normalize_win_dir(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    let stripped = raw
+        .strip_prefix("\\\\?\\")
+        .unwrap_or(&raw)
+        .trim_end_matches('\\');
+    stripped.to_lowercase()
+}
+
+#[cfg(target_os = "windows")]
+fn path_eq_or_under(candidate: &str, base: &str) -> bool {
+    if base.is_empty() || candidate.is_empty() {
+        return false;
+    }
+    if candidate == base {
         return true;
     }
-    let norm = dir.to_string_lossy().to_lowercase();
-    if let Some(local_app) = std::env::var_os("LOCALAPPDATA") {
-        let install_root = PathBuf::from(local_app)
-            .join(APP_NAME)
-            .to_string_lossy()
-            .to_lowercase();
-        if norm == install_root || norm.starts_with(&format!("{}\\", install_root)) {
-            return true;
+    candidate
+        .strip_prefix(base)
+        .is_some_and(|rest| rest.starts_with('\\'))
+}
+
+#[cfg(target_os = "windows")]
+fn read_reg_string(
+    root: windows::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value_name: Option<&str>,
+) -> Option<String> {
+    use std::ffi::c_void;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+
+    let subkey_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    let value_w: Option<Vec<u16>> =
+        value_name.map(|v| v.encode_utf16().chain(std::iter::once(0)).collect());
+    let val_ptr = value_w
+        .as_ref()
+        .map(|v| PCWSTR(v.as_ptr()))
+        .unwrap_or_else(PCWSTR::null);
+
+    let mut byte_len: u32 = 0;
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            PCWSTR(subkey_w.as_ptr()),
+            val_ptr,
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            Some(&mut byte_len),
+        )
+    };
+    if status != ERROR_SUCCESS || !(2..=65_536).contains(&byte_len) {
+        return None;
+    }
+
+    let mut buf = vec![0u16; (byte_len as usize).div_ceil(2)];
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            PCWSTR(subkey_w.as_ptr()),
+            val_ptr,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            Some(&mut byte_len),
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let nul_pos = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let s = String::from_utf16_lossy(&buf[..nul_pos]).trim().to_string();
+    if s.is_empty() {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn query_nsis_install_dirs() -> Vec<PathBuf> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    let mut dirs = Vec::new();
+    let lookups = [
+        (
+            HKEY_CURRENT_USER,
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EnvGuard",
+            Some("InstallLocation"),
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\EnvGuard",
+            Some("InstallLocation"),
+        ),
+        (HKEY_CURRENT_USER, "Software\\envguard\\EnvGuard", None),
+        (HKEY_LOCAL_MACHINE, "Software\\envguard\\EnvGuard", None),
+    ];
+    for (root, subkey, val) in lookups {
+        if let Some(raw) = read_reg_string(root, subkey, val) {
+            let trimmed = raw.trim().trim_matches('"');
+            if !trimmed.is_empty() {
+                dirs.push(PathBuf::from(trimmed));
+            }
         }
     }
-    for env_key in ["ProgramFiles", "ProgramFiles(x86)"] {
-        if let Some(pf) = std::env::var_os(env_key) {
-            let pf_low = pf.to_string_lossy().to_lowercase();
-            if !pf_low.is_empty() && norm.starts_with(&pf_low) {
+    dirs
+}
+
+#[cfg(target_os = "windows")]
+fn is_installed_app_dir_with(
+    exe_name: Option<&str>,
+    dir: &Path,
+    has_portable_flag: bool,
+    has_uninstall_exe: bool,
+    registry_install_dirs: &[PathBuf],
+    local_appdata: Option<&Path>,
+    program_files: &[PathBuf],
+) -> bool {
+    if has_portable_flag {
+        return false;
+    }
+    // Only the installed binary name `EnvGuard.exe` qualifies (excludes `*-portable.exe`).
+    let Some(name) = exe_name else {
+        return false;
+    };
+    if !name.eq_ignore_ascii_case("envguard.exe") {
+        return false;
+    }
+
+    let norm = normalize_win_dir(dir);
+    if norm.is_empty() {
+        return false;
+    }
+
+    // 1. Authoritative check: NSIS registry InstallLocation + local uninstall.exe
+    if has_uninstall_exe {
+        for reg_dir in registry_install_dirs {
+            let reg_norm = normalize_win_dir(reg_dir);
+            if path_eq_or_under(&norm, &reg_norm) {
                 return true;
             }
         }
     }
+
+    // 2. Fallback: standard EnvGuard install folders with strict path boundary checks
+    if let Some(local_app) = local_appdata {
+        let install_root = normalize_win_dir(&local_app.join(APP_NAME));
+        if path_eq_or_under(&norm, &install_root) {
+            return true;
+        }
+    }
+    for pf in program_files {
+        let pf_app = normalize_win_dir(&pf.join(APP_NAME));
+        if path_eq_or_under(&norm, &pf_app) {
+            return true;
+        }
+    }
     false
+}
+
+#[cfg(target_os = "windows")]
+fn detect_installed_edition() -> bool {
+    if cfg!(debug_assertions) {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(dir) = exe.parent() else {
+        return false;
+    };
+    let exe_name = exe.file_name().and_then(|n| n.to_str());
+    let has_portable_flag = dir.join("portable.flag").exists();
+    let has_uninstall_exe = dir.join("uninstall.exe").is_file();
+    let reg_dirs = query_nsis_install_dirs();
+    let local_appdata = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let program_files: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .collect();
+
+    is_installed_app_dir_with(
+        exe_name,
+        dir,
+        has_portable_flag,
+        has_uninstall_exe,
+        &reg_dirs,
+        local_appdata.as_deref(),
+        &program_files,
+    )
+}
+
+static IS_INSTALLED_EDITION: OnceLock<bool> = OnceLock::new();
+
+/// Returns `true` when running as an installed Windows NSIS edition (capable of in-app
+/// passive NSIS updates), and `false` for portable single-file `.exe` runs.
+/// Cached once per process so callers under mutexes perform zero I/O.
+pub fn is_installed_edition() -> bool {
+    *IS_INSTALLED_EDITION.get_or_init(|| {
+        #[cfg(target_os = "windows")]
+        {
+            detect_installed_edition()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    })
 }
 
 pub fn data_dir() -> PathBuf {
@@ -345,14 +536,9 @@ pub fn data_dir() -> PathBuf {
         let base = app_dir();
         #[cfg(target_os = "windows")]
         {
-            // When installed via NSIS into %LocalAppData%\EnvGuard or Program Files,
-            // store user config/backups in %APPDATA%\EnvGuard so upgrades/uninstalls
-            // never wipe config.json or the 20-snapshot backup history.
-            if !cfg!(debug_assertions)
-                && is_installed_app_dir(&base)
-                && !base.join("portable.flag").exists()
-                && !base.join("config.json").exists()
-            {
+            // When installed via NSIS, store user config/backups in %APPDATA%\EnvGuard so
+            // upgrades/uninstalls never wipe config.json or the 20-snapshot backup history.
+            if is_installed_edition() && !base.join("config.json").exists() {
                 let roaming = user_data_dir();
                 let _ = fs::create_dir_all(&roaming);
                 return roaming;
@@ -533,6 +719,11 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 
+    let auto_check_updates = obj
+        .get("auto_check_updates")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
     let alert_border_enabled = obj
         .get("alert_border_enabled")
         .and_then(|v| v.as_bool())
@@ -658,6 +849,7 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
         switch_password_hash: password_hash,
         switch_password_salt: password_salt,
         auto_collapse_after_switch,
+        auto_check_updates,
         alert_border_enabled,
         alert_watermark_enabled,
         alert_watermark_opacity,
@@ -830,5 +1022,111 @@ mod tests {
         );
         cfg.switch_password_hash = hex::encode(expected);
         assert!(verify_switch_password(&cfg, "test1234"));
+    }
+
+    #[test]
+    fn test_auto_check_updates_defaults_true_for_legacy_json() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let legacy_json = r#"{
+            "version": 1,
+            "project": {
+                "path": "D:/projects/MyApp",
+                "name": "MyApp",
+                "env_field": "DB_DATABASE",
+                "dev_values": ["app_dev"],
+                "prod_values": ["app_prod"]
+            }
+        }"#;
+        fs::write(&path, legacy_json).unwrap();
+        let loaded = load_config(Some(&path)).unwrap().unwrap();
+        assert!(loaded.auto_check_updates);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_is_installed_app_dir_with_edge_cases() {
+        let local_app = PathBuf::from(r"C:\Users\Alice\AppData\Local");
+        let pf = vec![
+            PathBuf::from(r"C:\Program Files"),
+            PathBuf::from(r"C:\Program Files (x86)"),
+        ];
+
+        // 1. Standard LocalAppData NSIS install
+        assert!(is_installed_app_dir_with(
+            Some("EnvGuard.exe"),
+            Path::new(r"C:\Users\Alice\AppData\Local\EnvGuard"),
+            false,
+            true,
+            &[],
+            Some(&local_app),
+            &pf,
+        ));
+
+        // 2. Custom NSIS install path recorded in registry with uninstall.exe
+        assert!(is_installed_app_dir_with(
+            Some("EnvGuard.exe"),
+            Path::new(r"\\?\D:\MyApps\EnvGuard"),
+            false,
+            true,
+            &[PathBuf::from(r"D:\MyApps\EnvGuard\")],
+            Some(&local_app),
+            &pf,
+        ));
+
+        // 3. Portable exe placed next to another tool's uninstall.exe must NOT match
+        assert!(!is_installed_app_dir_with(
+            Some("EnvGuard.exe"),
+            Path::new(r"D:\Tools"),
+            false,
+            true,
+            &[],
+            Some(&local_app),
+            &pf,
+        ));
+
+        // 4. Prefix collision: "C:\Program Files Portable\EnvGuard" must NOT match
+        assert!(!is_installed_app_dir_with(
+            Some("EnvGuard.exe"),
+            Path::new(r"C:\Program Files Portable\EnvGuard"),
+            false,
+            false,
+            &[],
+            Some(&local_app),
+            &pf,
+        ));
+
+        // 5. Portable binary placed in "C:\Program Files\Tools" must NOT match
+        assert!(!is_installed_app_dir_with(
+            Some("EnvGuard.exe"),
+            Path::new(r"C:\Program Files\Tools"),
+            false,
+            false,
+            &[],
+            Some(&local_app),
+            &pf,
+        ));
+
+        // 6. Named portable binary inside Program Files\EnvGuard must NOT match
+        assert!(!is_installed_app_dir_with(
+            Some("EnvGuard-v0.1.0-windows-x64-portable.exe"),
+            Path::new(r"C:\Program Files\EnvGuard"),
+            false,
+            true,
+            &[PathBuf::from(r"C:\Program Files\EnvGuard")],
+            Some(&local_app),
+            &pf,
+        ));
+
+        // 7. Explicit portable.flag overrides everything
+        assert!(!is_installed_app_dir_with(
+            Some("EnvGuard.exe"),
+            Path::new(r"C:\Users\Alice\AppData\Local\EnvGuard"),
+            true,
+            true,
+            &[PathBuf::from(r"C:\Users\Alice\AppData\Local\EnvGuard")],
+            Some(&local_app),
+            &pf,
+        ));
     }
 }

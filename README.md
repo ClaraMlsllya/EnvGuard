@@ -1,4 +1,4 @@
-# EnvGuard v0.1.0 (Tauri 2)
+# EnvGuard v0.1.1 (Tauri 2)
 
 Laravel `.env` 环境监控与安全切换桌面工具（基于 **Tauri 2 + Rust + React 19 + TypeScript + Tailwind CSS v4** 构建）。
 
@@ -27,6 +27,7 @@ Laravel `.env` 环境监控与安全切换桌面工具（基于 **Tauri 2 + Rust
 - **多字段只读危险混配预警**：在不修改其它字段的前提下，自动只读扫描 `DB_HOST`、`DB_PORT`、`APP_ENV`、`APP_DEBUG`，当检测到“开发库名 + 远程/公网 `DB_HOST`”、“生产库名 + `APP_DEBUG=true`”或 `APP_ENV` 冲突时主动发出高危预警。
 - **开机自启动与全局快捷键**：支持随 Windows 登录自动启动，支持自定义全局快捷键（默认 `Alt+Shift+E`）随时一键呼出主面板或收起为悬浮球。
 - **便携单文件 + NSIS 中文安装向导双形态**：既可绿色免安装单文件运行，也可使用简体中文 NSIS 安装程序（安装版自动将数据隔离在 `%APPDATA%\EnvGuard`，升级卸载不丢配置与备份）。
+- **签名自动更新**：内置 `tauri-plugin-updater`（Ed25519 签名校验 + GitHub Releases `latest.json`）；启动静默检查（可在设置中开关）与手动一键检查。NSIS 安装版支持应用内进度条下载并自动安装重启，绿色便携版展示更新日志并一键跳转 GitHub Release 页面手动替换。
 - **WSL 自动执行 `php artisan config:clear`**：识别到 `\\wsl.localhost\<distro>\...` 或 `\\wsl$\<distro>\...` 路径时，自动通过 `wsl.exe -d <distro> --cd <linux_path> --exec php artisan config:clear` 无黑框执行；检测到 `bootstrap/cache/config.php` 时提供一键“立即清除”按钮。
 
 ### 3. 现代交互与多屏悬浮球 / 动态托盘
@@ -56,7 +57,7 @@ npm install
 # 运行前端类型检查与构建
 npm run build
 
-# 运行 Rust 单元测试（49 项覆盖配置、解析、TOCTOU、WSL 路径、安全回滚、原生水印等）
+# 运行 Rust 单元测试（53 项覆盖配置、解析、TOCTOU、WSL 路径、安全回滚、原生水印、安装态判定与更新校验等）
 cargo test --manifest-path src-tauri/Cargo.toml
 
 # 启动开发模式
@@ -71,10 +72,10 @@ npm run tauri:build:nsis
 
 ---
 
-## GitHub 发布
+## GitHub 发布与自动更新签名
 
 推送 `v*` 标签自动触发 [.github/workflows/release.yml](.github/workflows/release.yml)：
 
 1. 运行 `npm run build`、`cargo clippy` 与 `cargo test`；
-2. 在 `windows-latest` 上执行 `npx tauri build --bundles nsis -- --locked` 同时生成便携单文件与中文 NSIS 安装程序；
-3. 发布 Release 资产：`EnvGuard-<tag>-windows-x64-portable.exe`、`EnvGuard-<tag>-windows-x64-setup.exe` 与 `SHA256SUMS.txt`。
+2. 在 `windows-latest` 上校验三端版本一致性后执行构建，同时生成绿色便携单文件与中文 NSIS 安装程序；推送 `v*` 正式标签发布时要求仓库 Secrets 中配置 `TAURI_SIGNING_PRIVATE_KEY`（及可选的 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），自动附带 `src-tauri/tauri.release.conf.json` 生成 Ed25519 `.sig` 签名与 `latest.json` 更新清单（手动 `workflow_dispatch` 调试时可无私钥构建未签名安装包）；
+3. 发布 Release 资产：`EnvGuard-<tag>-windows-x64-portable.exe`、`EnvGuard-<tag>-windows-x64-setup.exe`、`EnvGuard-<tag>-windows-x64-setup.exe.sig`、`latest.json` 与 `SHA256SUMS.txt`。

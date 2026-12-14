@@ -34,6 +34,38 @@ jobs:
         with:
           workspaces: src-tauri -> target
 
+      - name: Verify version parity & signing prerequisites
+        shell: pwsh
+        env:
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $pkgVersion = (Get-Content -Raw -Path "package.json" | ConvertFrom-Json).version
+          $tauriVersion = (Get-Content -Raw -Path "src-tauri/tauri.conf.json" | ConvertFrom-Json).version
+          $cargoText = Get-Content -Raw -Path "src-tauri/Cargo.toml"
+          $cargoMatch = [regex]::Match($cargoText, '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"')
+          if (-not $cargoMatch.Success) {
+            throw "Failed to parse package.version from src-tauri/Cargo.toml"
+          }
+          $cargoVersion = $cargoMatch.Groups[1].Value
+
+          if ($pkgVersion -ne $tauriVersion -or $pkgVersion -ne $cargoVersion) {
+            throw "Version mismatch: package.json=$pkgVersion, tauri.conf.json=$tauriVersion, Cargo.toml=$cargoVersion"
+          }
+
+          $isTagRelease = $env:REF.StartsWith("refs/tags/")
+          if ($isTagRelease) {
+            $expectedTag = "v$pkgVersion"
+            if ($env:REF_NAME -ne $expectedTag) {
+              throw "Git tag '$($env:REF_NAME)' does not match package version '$expectedTag'"
+            }
+            if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+              throw "TAURI_SIGNING_PRIVATE_KEY secret is required for official tag releases so signed latest.json is always published."
+            }
+          }
+
       - name: Install frontend dependencies
         run: npm ci
 
@@ -46,25 +78,74 @@ jobs:
       - name: Run Rust unit tests (locked)
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
-      - name: Build portable executable & NSIS installer (locked)
+      - name: Build portable executable & signed NSIS installer (locked)
         shell: pwsh
         env:
           REF_NAME: ${{ github.ref_name }}
+          REPO_FULL: ${{ github.repository }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           $tag = $env:REF_NAME -replace '[^0-9A-Za-z._-]', '-'
-          npx tauri build --bundles nsis -- --locked
+          $pkgVersion = (Get-Content -Raw -Path "package.json" | ConvertFrom-Json).version
+          $hasSigningKey = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)
+
+          # Clean cached NSIS bundle directory so stale versions can never be picked up
+          $nsisBundleDir = "src-tauri/target/release/bundle/nsis"
+          if (Test-Path $nsisBundleDir) {
+            Remove-Item -Recurse -Force $nsisBundleDir
+          }
+
+          if ($hasSigningKey) {
+            npx tauri build --bundles nsis --config src-tauri/tauri.release.conf.json -- --locked
+          } else {
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY secret is not configured; building unsigned workflow_dispatch installer without latest.json."
+            npx tauri build --bundles nsis -- --locked
+          }
+
+          if (Test-Path release) {
+            Remove-Item -Recurse -Force release
+          }
           New-Item -ItemType Directory -Force -Path release | Out-Null
 
           $portableName = "EnvGuard-$tag-windows-x64-portable.exe"
           Copy-Item "src-tauri/target/release/EnvGuard.exe" "release/$portableName"
 
-          $nsisFile = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
-          if (-not $nsisFile) {
-            throw "NSIS installer not found under src-tauri/target/release/bundle/nsis"
+          $nsisMatches = @(Get-ChildItem -Path $nsisBundleDir -Filter "EnvGuard_${pkgVersion}_*-setup.exe")
+          if ($nsisMatches.Count -ne 1) {
+            throw "Expected exactly 1 NSIS installer matching EnvGuard_${pkgVersion}_*-setup.exe under $nsisBundleDir, found $($nsisMatches.Count)"
           }
+          $nsisFile = $nsisMatches[0]
           $setupName = "EnvGuard-$tag-windows-x64-setup.exe"
           Copy-Item $nsisFile.FullName "release/$setupName"
+
+          if ($hasSigningKey) {
+            $sigPath = "$($nsisFile.FullName).sig"
+            if (-not (Test-Path $sigPath)) {
+              throw "Updater signature file not found at $sigPath"
+            }
+            Copy-Item $sigPath "release/$setupName.sig"
+            $signature = (Get-Content -Raw -Path $sigPath).Trim()
+            $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            $encodedRef = [System.Uri]::EscapeDataString($env:REF_NAME)
+            $encodedSetup = [System.Uri]::EscapeDataString($setupName)
+            $downloadUrl = "https://github.com/$($env:REPO_FULL)/releases/download/$encodedRef/$encodedSetup"
+
+            $manifest = [ordered]@{
+              version   = $pkgVersion
+              notes     = "EnvGuard v$pkgVersion — 详见 GitHub Release 更新日志。"
+              pub_date  = $pubDate
+              platforms = [ordered]@{
+                "windows-x86_64" = [ordered]@{
+                  signature = $signature
+                  url       = $downloadUrl
+                }
+              }
+            }
+            $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path "release/latest.json" -Encoding utf8NoBOM
+          }
 
           $checksumLines = Get-ChildItem -Path release -Filter "*.exe" | Sort-Object Name | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant()
@@ -76,9 +157,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: EnvGuard-${{ github.ref_name }}-windows-x64
-          path: |
-            release/*.exe
-            release/SHA256SUMS.txt
+          path: release/
           if-no-files-found: error
 
       - name: Publish GitHub Release (built-in gh CLI)
@@ -90,9 +169,17 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $files = Get-ChildItem -Path release -File | ForEach-Object { $_.FullName }
-          gh release view "$env:RELEASE_TAG" 2>$null
-          if ($LASTEXITCODE -eq 0) {
+          $isPrerelease = $env:RELEASE_TAG -match '-'
+          $PSNativeCommandUseErrorActionPreference = $false
+          gh release view "$env:RELEASE_TAG" 2>$null | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($exists) {
             gh release upload "$env:RELEASE_TAG" $files --clobber
           } else {
-            gh release create "$env:RELEASE_TAG" $files --title "$env:RELEASE_TAG" --generate-notes
+            $createArgs = @("release", "create", $env:RELEASE_TAG) + $files + @("--title", $env:RELEASE_TAG, "--generate-notes")
+            if ($isPrerelease) {
+              $createArgs += "--prerelease"
+            }
+            & gh @createArgs
           }

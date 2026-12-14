@@ -9,6 +9,7 @@ import type {
   SettingsPayload,
   SwitchPreparation,
   SwitchResult,
+  UpdateInfo,
 } from "./types";
 
 export const api = {
@@ -59,4 +60,9 @@ export const api = {
   handleCloseButton: () => invoke<void>("cmd_handle_close_button"),
   exitApp: () => invoke<void>("cmd_exit_app"),
   refreshNow: () => invoke<void>("cmd_refresh_now"),
+  getPendingUpdate: () => invoke<UpdateInfo | null>("cmd_get_pending_update"),
+  checkUpdate: () => invoke<UpdateInfo>("cmd_check_update"),
+  installUpdate: () => invoke<void>("cmd_install_update"),
+  openReleasePage: (version?: string | null) =>
+    invoke<void>("cmd_open_release_page", { version: version ?? null }),
 };

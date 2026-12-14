@@ -280,6 +280,12 @@ pub fn init_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
+pub fn reset_tray_sig() {
+    if let Some(m) = LAST_TRAY_SIG.get() {
+        *m.lock().unwrap() = None;
+    }
+}
+
 pub fn update_tray<R: Runtime>(
     app: &AppHandle<R>,
     level: EnvLevel,

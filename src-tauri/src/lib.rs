@@ -9,6 +9,7 @@ pub mod runner;
 pub mod state;
 pub mod switcher;
 pub mod tray;
+pub mod updater;
 pub mod watcher;
 pub mod win_native;
 
@@ -27,6 +28,7 @@ use crate::tray::{
     init_tray, update_tray, MENU_OPEN_BACKUPS, MENU_QUICK_DEV, MENU_QUIT, MENU_SHOW_MAIN,
     MENU_TOGGLE_ALERT, MENU_TOGGLE_ORB,
 };
+use crate::updater::{spawn_startup_update_check, PendingUpdateState};
 use crate::watcher::{evaluate_once, spawn_watcher};
 use crate::win_native::monitor::monitor_work_area_for_point;
 use crate::win_native::screen_alert::AlertStyle;
@@ -289,6 +291,27 @@ pub(crate) fn spawn_config_clear_command(app: AppHandle, cfg: AppConfig) {
     );
 }
 
+pub(crate) fn snapshot_main_window_geometry(app: &AppHandle, cfg: &mut AppConfig) {
+    if let Some(main_win) = app.get_webview_window("main") {
+        if let Ok(pos) = main_win.outer_position() {
+            if pos.x > -10000 && pos.y > -10000 {
+                cfg.window.x = Some(pos.x);
+                cfg.window.y = Some(pos.y);
+            }
+        }
+        if let (Ok(size), Ok(scale)) = (main_win.inner_size(), main_win.scale_factor()) {
+            if scale > 0.0 && size.width > 100 && size.height > 100 {
+                let lw = ((size.width as f64) / scale).round() as u32;
+                let lh = ((size.height as f64) / scale).round() as u32;
+                if (480..=3840).contains(&lw) && (480..=2160).contains(&lh) {
+                    cfg.window.width = Some(lw);
+                    cfg.window.height = Some(lh);
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn do_exit_app(app: &AppHandle) {
     let state = app.state::<Arc<AppState>>();
     if state.exiting.swap(true, Ordering::SeqCst) {
@@ -306,24 +329,7 @@ pub(crate) fn do_exit_app(app: &AppHandle) {
         g.watcher_force_tx = None;
 
         if let Some(ref mut cfg) = g.config {
-            if let Some(main_win) = app.get_webview_window("main") {
-                if let Ok(pos) = main_win.outer_position() {
-                    if pos.x > -10000 && pos.y > -10000 {
-                        cfg.window.x = Some(pos.x);
-                        cfg.window.y = Some(pos.y);
-                    }
-                }
-                if let (Ok(size), Ok(scale)) = (main_win.inner_size(), main_win.scale_factor()) {
-                    if scale > 0.0 && size.width > 100 && size.height > 100 {
-                        let lw = ((size.width as f64) / scale).round() as u32;
-                        let lh = ((size.height as f64) / scale).round() as u32;
-                        if (480..=3840).contains(&lw) && (480..=2160).contains(&lh) {
-                            cfg.window.width = Some(lw);
-                            cfg.window.height = Some(lh);
-                        }
-                    }
-                }
-            }
+            snapshot_main_window_geometry(app, cfg);
             Some(cfg.clone())
         } else {
             None
@@ -588,6 +594,7 @@ pub fn run() {
     }));
 
     let app_state = Arc::new(AppState::new());
+    let pending_update = Arc::new(PendingUpdateState::new());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_autostart::init(
@@ -599,7 +606,9 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             do_expand_from_orb(app);
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state)
+        .manage(pending_update)
         .setup(|app| {
             let handle = app.handle().clone();
             init_tray(&handle)?;
@@ -656,7 +665,8 @@ pub fn run() {
             });
 
             restart_watcher(&handle);
-            spawn_orb_hover_task(handle);
+            spawn_orb_hover_task(handle.clone());
+            spawn_startup_update_check(handle);
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -714,6 +724,10 @@ pub fn run() {
             commands::cmd_handle_close_button,
             commands::cmd_exit_app,
             commands::cmd_refresh_now,
+            updater::cmd_get_pending_update,
+            updater::cmd_check_update,
+            updater::cmd_install_update,
+            updater::cmd_open_release_page,
         ])
         .build(tauri::generate_context!())
         .expect("error while building EnvGuard")

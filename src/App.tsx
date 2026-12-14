@@ -19,7 +19,14 @@ import { BackupDrawer } from "./components/BackupDrawer";
 import { ConfirmModal, type ConfirmModalData } from "./components/ConfirmModal";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { TitleBar } from "./components/TitleBar";
-import type { BackupItem, EnvSnapshot, ToastPayload } from "./types";
+import { UpdateModal } from "./components/UpdateModal";
+import type {
+  BackupItem,
+  EnvSnapshot,
+  ToastPayload,
+  UpdateInfo,
+  UpdateProgressPayload,
+} from "./types";
 
 function truncateMiddle(text: string, maxLen = 54): string {
   if (text.length <= maxLen) return text;
@@ -37,6 +44,13 @@ export function App() {
   const [shakeKey, setShakeKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const [toast, setToast] = useState<ToastPayload | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] =
+    useState<UpdateProgressPayload | null>(null);
+  const [updateError, setUpdateError] = useState("");
   const toastTimer = useRef<number | null>(null);
 
   const showToast = useCallback((text: string, kind: ToastPayload["kind"] = "info") => {
@@ -61,6 +75,14 @@ export function App() {
         if (!initial.initialized) {
           setSettingsOpen(true);
         }
+        try {
+          const cachedUpdate = await api.getPendingUpdate();
+          if (!disposed && cachedUpdate?.available) {
+            setUpdateInfo(cachedUpdate);
+          }
+        } catch {
+          // Ignore startup cache read errors
+        }
       } finally {
         if (!disposed) {
           // Reveal window only after first React render commit to eliminate white flash
@@ -79,13 +101,65 @@ export function App() {
     const unlistenToast = listen<ToastPayload>("toast-message", (event) => {
       showToast(event.payload.text, event.payload.kind);
     });
+    const unlistenUpdate = listen<UpdateInfo>("update-available", (event) => {
+      if (event.payload.available) {
+        setUpdateInfo(event.payload);
+      }
+    });
+    const unlistenUpdateProgress = listen<UpdateProgressPayload>(
+      "update-progress",
+      (event) => {
+        setUpdateProgress(event.payload);
+      }
+    );
 
     return () => {
       disposed = true;
       void unlistenState.then((fn) => fn());
       void unlistenToast.then((fn) => fn());
+      void unlistenUpdate.then((fn) => fn());
+      void unlistenUpdateProgress.then((fn) => fn());
     };
   }, [showToast]);
+
+  const handleManualCheckUpdate = async () => {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    setUpdateError("");
+    try {
+      const info = await api.checkUpdate();
+      if (info.available && info.latest_version) {
+        setUpdateInfo(info);
+        setUpdateProgress(null);
+        setUpdateModalOpen(true);
+      } else {
+        setUpdateInfo(null);
+        showToast(`当前已是最新版本 (v${info.current_version})`, "success");
+      }
+    } catch (err) {
+      showToast(String(err), "warning");
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (installingUpdate) return;
+    setInstallingUpdate(true);
+    setUpdateError("");
+    setUpdateProgress({
+      downloaded: 0,
+      total: null,
+      percent: 0,
+      phase: "downloading",
+    });
+    try {
+      await api.installUpdate();
+    } catch (err) {
+      setUpdateError(String(err));
+      setInstallingUpdate(false);
+    }
+  };
 
   const handleSwitchClick = async (kind: "dev" | "prod") => {
     if (!snapshot || snapshot.busy || snapshot.level === "error") return;
@@ -271,6 +345,13 @@ export function App() {
         backupCount={snapshot.backup_count}
         busy={snapshot.busy}
         initialized={snapshot.initialized}
+        updateVersion={
+          updateInfo?.available ? updateInfo.latest_version : null
+        }
+        onOpenUpdate={() => {
+          setUpdateError("");
+          setUpdateModalOpen(true);
+        }}
         onToggleTopmost={() => void api.toggleTopmost()}
         onOpenBackups={() => setBackupsOpen(true)}
         onCollapse={() => void api.collapseToOrb()}
@@ -603,13 +684,32 @@ export function App() {
       <SettingsDrawer
         open={settingsOpen}
         firstRun={!snapshot.initialized}
+        escapeDisabled={updateModalOpen}
         snapshot={snapshot}
+        checkingUpdate={checkingUpdate}
+        onCheckUpdate={() => void handleManualCheckUpdate()}
         onSaved={(next) => {
           setSnapshot(next);
           setSettingsOpen(false);
         }}
         onClose={() => setSettingsOpen(false)}
         onExitApp={() => void api.exitApp()}
+      />
+
+      <UpdateModal
+        info={updateModalOpen ? updateInfo : null}
+        installing={installingUpdate}
+        progress={updateProgress}
+        errorText={updateError}
+        onInstall={() => void handleInstallUpdate()}
+        onOpenRelease={() =>
+          void api
+            .openReleasePage(updateInfo?.latest_version)
+            .catch((err) => showToast(String(err), "error"))
+        }
+        onClose={() => {
+          if (!installingUpdate) setUpdateModalOpen(false);
+        }}
       />
 
       <ConfirmModal

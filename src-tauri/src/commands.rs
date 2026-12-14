@@ -264,6 +264,7 @@ pub async fn save_settings(
         payload.php_bin.trim().to_string()
     };
     next_cfg.auto_collapse_after_switch = payload.auto_collapse_after_switch;
+    next_cfg.auto_check_updates = payload.auto_check_updates;
     next_cfg.autostart = payload.autostart;
     next_cfg.global_shortcut = payload.global_shortcut.trim().to_string();
     next_cfg.alert_border_enabled = payload.alert_border_enabled;

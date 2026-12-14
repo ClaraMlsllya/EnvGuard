@@ -6,6 +6,7 @@ import {
   EyeOff,
   FolderSearch,
   Power,
+  RefreshCw,
   Search,
   Settings,
   X,
@@ -16,7 +17,10 @@ import type { DetectedProject, EnvSnapshot } from "../types";
 interface SettingsDrawerProps {
   open: boolean;
   firstRun: boolean;
+  escapeDisabled?: boolean;
   snapshot: EnvSnapshot;
+  checkingUpdate: boolean;
+  onCheckUpdate: () => void;
   onSaved: (next: EnvSnapshot) => void;
   onClose: () => void;
   onExitApp: () => void;
@@ -25,7 +29,10 @@ interface SettingsDrawerProps {
 export function SettingsDrawer({
   open,
   firstRun,
+  escapeDisabled = false,
   snapshot,
+  checkingUpdate,
+  onCheckUpdate,
   onSaved,
   onClose,
   onExitApp,
@@ -40,6 +47,7 @@ export function SettingsDrawer({
   const [closeAction, setCloseAction] = useState<"exit" | "minimize">("exit");
   const [topmost, setTopmost] = useState(true);
   const [autoCollapse, setAutoCollapse] = useState(true);
+  const [autoCheckUpdates, setAutoCheckUpdates] = useState(true);
   const [autostart, setAutostart] = useState(false);
   const [globalShortcut, setGlobalShortcut] = useState("Alt+Shift+E");
   const [alertBorderEnabled, setAlertBorderEnabled] = useState(true);
@@ -77,6 +85,7 @@ export function SettingsDrawer({
       setCloseAction(snapshot.close_action === "minimize" ? "minimize" : "exit");
       setTopmost(snapshot.topmost);
       setAutoCollapse(snapshot.auto_collapse_after_switch);
+      setAutoCheckUpdates(snapshot.auto_check_updates ?? true);
       setAutostart(snapshot.autostart);
       setGlobalShortcut(snapshot.global_shortcut ?? "Alt+Shift+E");
       setAlertBorderEnabled(snapshot.alert_border_enabled ?? true);
@@ -96,13 +105,13 @@ export function SettingsDrawer({
   }, [open, snapshot]);
 
   useEffect(() => {
-    if (!open || firstRun) return;
+    if (!open || firstRun || escapeDisabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !saving) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, firstRun, saving, onClose]);
+  }, [open, firstRun, escapeDisabled, saving, onClose]);
 
   const runDetect = async (targetPath: string, silent = false) => {
     const trimmed = targetPath.trim();
@@ -168,6 +177,7 @@ export function SettingsDrawer({
         poll_ms: Math.max(100, Math.min(5000, Number(pollMs) || 500)),
         php_bin: phpBin.trim() || "php",
         auto_collapse_after_switch: autoCollapse,
+        auto_check_updates: autoCheckUpdates,
         autostart,
         global_shortcut: globalShortcut.trim(),
         alert_border_enabled: alertBorderEnabled,
@@ -574,6 +584,38 @@ export function SettingsDrawer({
               />
               <span>开机自动启动 EnvGuard（随 Windows 登录启动）</span>
             </label>
+            <label className="flex items-center gap-2 text-[11px] text-white/80 cursor-pointer col-span-2">
+              <input
+                type="checkbox"
+                checked={autoCheckUpdates}
+                onChange={(e) => setAutoCheckUpdates(e.target.checked)}
+                className="accent-[#B6FF3B]"
+              />
+              <span>启动时自动检查 GitHub 新版本</span>
+            </label>
+          </div>
+
+          <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] text-white/60">
+              <span>当前版本</span>
+              <span className="font-mono-code text-white/90">
+                v{snapshot.app_version}
+              </span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55">
+                {snapshot.is_portable ? "便携版" : "安装版"}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={checkingUpdate}
+              onClick={onCheckUpdate}
+              className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-45 text-[11px] text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <RefreshCw
+                className={`w-3 h-3 ${checkingUpdate ? "animate-spin text-[#B6FF3B]" : ""}`}
+              />
+              <span>{checkingUpdate ? "检查中…" : "检查更新"}</span>
+            </button>
           </div>
         </section>
 

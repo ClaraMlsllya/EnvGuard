@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   History,
   Minimize2,
   Minus,
@@ -16,6 +17,8 @@ interface TitleBarProps {
   backupCount: number;
   busy: boolean;
   initialized: boolean;
+  updateVersion: string | null;
+  onOpenUpdate: () => void;
   onToggleTopmost: () => void;
   onOpenBackups: () => void;
   onCollapse: () => void;
@@ -39,6 +42,8 @@ export function TitleBar({
   backupCount,
   busy,
   initialized,
+  updateVersion,
+  onOpenUpdate,
   onToggleTopmost,
   onOpenBackups,
   onCollapse,
@@ -69,6 +74,18 @@ export function TitleBar({
 
       {/* Right: Window & Quick Actions */}
       <div className="flex items-center gap-0.5">
+        {updateVersion && (
+          <button
+            type="button"
+            onClick={onOpenUpdate}
+            disabled={busy}
+            title={`发现新版本 v${updateVersion}，点击查看更新`}
+            className="h-6 px-1.5 mr-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-45 border border-sky-400/45 text-sky-200 flex items-center gap-1 text-[10.5px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <ArrowUpCircle className="w-3 h-3 shrink-0" />
+            <span>v{updateVersion}</span>
+          </button>
+        )}
         {initialized && (
           <>
             <button
