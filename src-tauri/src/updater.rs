@@ -1,9 +1,10 @@
 use crate::config::{is_installed_edition, save_config};
-use crate::orb::{do_expand_from_orb, spawn_orb_hover_task};
-use crate::state::AppState;
+use crate::panel::do_show_dashboard;
+use crate::state::{AppState, WindowMode};
 use crate::tray::{init_tray, reset_tray_sig, TRAY_ID};
 use crate::{
-    emit_toast, restart_watcher, snapshot_main_window_geometry, sync_side_effects_and_emit,
+    apply_dashboard_geometry, emit_toast, restart_watcher, sample_main_window_geometry,
+    sync_side_effects_and_emit,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering;
@@ -205,9 +206,8 @@ fn recover_after_install_failure(app: &AppHandle, state: &Arc<AppState>) {
         let _ = init_tray(app);
     }
 
-    do_expand_from_orb(app);
+    do_show_dashboard(app);
     sync_side_effects_and_emit(app);
-    spawn_orb_hover_task(app.clone());
     restart_watcher(app);
 }
 
@@ -320,10 +320,18 @@ pub async fn cmd_install_update(
     if state.exiting.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
-    state.orb_gen.fetch_add(1, Ordering::SeqCst);
+    state.panel_gen.fetch_add(1, Ordering::SeqCst);
 
-    // Do NOT call `state.wake_orb_hover()` before `update.install()` — if `ShellExecuteW`
-    // fails, the orb hover task remains alive; on success Windows exits the process directly.
+    let should_sample = {
+        let g = state.inner.lock().unwrap();
+        g.applied_window_mode == WindowMode::Dashboard
+    };
+    let sampled_geo = if should_sample {
+        sample_main_window_geometry(&app)
+    } else {
+        None
+    };
+
     {
         let _cfg_io = state.config_io_lock.lock().unwrap();
         let cfg_save = {
@@ -332,8 +340,13 @@ pub async fn cmd_install_update(
                 handle.abort();
             }
             g.watcher_force_tx = None;
+            let is_applied_dashboard = g.applied_window_mode == WindowMode::Dashboard;
             if let Some(ref mut cfg) = g.config {
-                snapshot_main_window_geometry(&app, cfg);
+                if is_applied_dashboard {
+                    if let Some(geo) = sampled_geo {
+                        apply_dashboard_geometry(cfg, geo);
+                    }
+                }
                 Some(cfg.clone())
             } else {
                 None
@@ -344,6 +357,7 @@ pub async fn cmd_install_update(
         }
     }
     state.alert.hide();
+    state.taskbar.hide_temporarily();
 
     let install_res = tokio::task::spawn_blocking(move || update.install(bytes)).await;
     match install_res {

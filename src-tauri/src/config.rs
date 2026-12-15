@@ -50,6 +50,38 @@ fn default_watermark_opacity() -> u8 {
     15
 }
 
+fn default_taskbar_position() -> String {
+    "right".to_string()
+}
+
+fn default_taskbar_density() -> String {
+    "standard".to_string()
+}
+
+fn default_widget_mode() -> String {
+    "taskbar".to_string()
+}
+
+fn default_theme_mode() -> String {
+    "system".to_string()
+}
+
+pub fn normalize_theme_mode(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "light" => "light".to_string(),
+        "dark" => "dark".to_string(),
+        _ => "system".to_string(),
+    }
+}
+
+pub fn normalize_widget_mode(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "orb" => "orb".to_string(),
+        "none" | "off" => "none".to_string(),
+        _ => "taskbar".to_string(),
+    }
+}
+
 fn default_env_field() -> String {
     "DB_DATABASE".to_string()
 }
@@ -86,10 +118,6 @@ pub struct WindowConfig {
     pub orb_x: Option<i32>,
     #[serde(default)]
     pub orb_y: Option<i32>,
-    #[serde(default)]
-    pub orb_dock: Option<String>,
-    #[serde(default)]
-    pub orb_anchor: Option<i32>,
 }
 
 impl Default for WindowConfig {
@@ -102,8 +130,6 @@ impl Default for WindowConfig {
             topmost: true,
             orb_x: None,
             orb_y: None,
-            orb_dock: None,
-            orb_anchor: None,
         }
     }
 }
@@ -154,8 +180,20 @@ pub struct AppConfig {
     pub switch_password_hash: String,
     #[serde(default)]
     pub switch_password_salt: String,
+    #[serde(default)]
+    pub auto_hide_after_switch: bool,
+    #[serde(default = "default_widget_mode")]
+    pub widget_mode: String,
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
     #[serde(default = "default_true")]
-    pub auto_collapse_after_switch: bool,
+    pub taskbar_enabled: bool,
+    #[serde(default = "default_taskbar_position")]
+    pub taskbar_position: String,
+    #[serde(default = "default_taskbar_density")]
+    pub taskbar_density: String,
+    #[serde(default)]
+    pub taskbar_offset_x: i32,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
     #[serde(default = "default_true")]
@@ -198,7 +236,13 @@ pub fn default_config(project_path: &str) -> AppConfig {
         close_action: "exit".to_string(),
         switch_password_hash: String::new(),
         switch_password_salt: String::new(),
-        auto_collapse_after_switch: true,
+        auto_hide_after_switch: false,
+        widget_mode: default_widget_mode(),
+        theme_mode: default_theme_mode(),
+        taskbar_enabled: true,
+        taskbar_position: default_taskbar_position(),
+        taskbar_density: default_taskbar_density(),
+        taskbar_offset_x: 0,
         auto_check_updates: true,
         alert_border_enabled: true,
         alert_watermark_enabled: true,
@@ -714,10 +758,78 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
         password_salt.clear();
     }
 
-    let auto_collapse_after_switch = obj
-        .get("auto_collapse_after_switch")
+    // Prefer `auto_hide_after_switch`; fall back to legacy `auto_collapse_after_switch` when migrating.
+    let auto_hide_after_switch = obj
+        .get("auto_hide_after_switch")
+        .and_then(|v| v.as_bool())
+        .or_else(|| {
+            obj.get("auto_collapse_after_switch")
+                .and_then(|v| v.as_bool())
+        })
+        .unwrap_or(false);
+
+    let legacy_taskbar_enabled = obj
+        .get("taskbar_enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+
+    let widget_mode = match obj
+        .get("widget_mode")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_lowercase())
+        .as_deref()
+    {
+        Some("orb") => "orb".to_string(),
+        Some("none" | "off") => "none".to_string(),
+        Some("taskbar") => "taskbar".to_string(),
+        _ => {
+            if legacy_taskbar_enabled {
+                "taskbar".to_string()
+            } else {
+                "none".to_string()
+            }
+        }
+    };
+    let taskbar_enabled = widget_mode == "taskbar";
+
+    let theme_mode = obj
+        .get("theme_mode")
+        .and_then(|v| v.as_str())
+        .map(normalize_theme_mode)
+        .unwrap_or_else(default_theme_mode);
+
+    let taskbar_position = match obj
+        .get("taskbar_position")
+        .and_then(|v| v.as_str())
+        .unwrap_or("right")
+        .trim()
+        .to_lowercase()
+        .as_str()
+    {
+        "left" => "left".to_string(),
+        _ => "right".to_string(),
+    };
+
+    let taskbar_density = match obj
+        .get("taskbar_density")
+        .and_then(|v| v.as_str())
+        .unwrap_or("standard")
+        .trim()
+        .to_lowercase()
+        .as_str()
+    {
+        "compact" => "compact".to_string(),
+        _ => "standard".to_string(),
+    };
+
+    let taskbar_offset_x = obj
+        .get("taskbar_offset_x")
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+        })
+        .unwrap_or(0)
+        .clamp(-600, 600) as i32;
 
     let auto_check_updates = obj
         .get("auto_check_updates")
@@ -771,12 +883,6 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
             .and_then(|w| w.get(key))
             .and_then(|v| v.as_i64().map(|n| n as i32))
     };
-    let orb_dock = window_obj
-        .and_then(|w| w.get("orb_dock"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.trim().to_lowercase())
-        .filter(|s| matches!(s.as_str(), "left" | "right" | "top" | "bottom"));
-
     let dim = |key: &str, min_v: u32, max_v: u32| -> Option<u32> {
         window_obj
             .and_then(|w| w.get(key))
@@ -794,8 +900,6 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
             .unwrap_or(true),
         orb_x: coord("orb_x"),
         orb_y: coord("orb_y"),
-        orb_dock,
-        orb_anchor: coord("orb_anchor"),
     };
 
     let commands = if let Some(raw_cmds) = project_val.get("post_switch_commands") {
@@ -848,7 +952,13 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
         close_action,
         switch_password_hash: password_hash,
         switch_password_salt: password_salt,
-        auto_collapse_after_switch,
+        auto_hide_after_switch,
+        widget_mode,
+        theme_mode,
+        taskbar_enabled,
+        taskbar_position,
+        taskbar_density,
+        taskbar_offset_x,
         auto_check_updates,
         alert_border_enabled,
         alert_watermark_enabled,
@@ -907,6 +1017,69 @@ mod tests {
         assert_eq!(cfg.project.dev_values, vec!["app_dev"]);
         assert_eq!(cfg.project.prod_values, vec!["app_prod"]);
         assert_eq!(cfg.close_action, "exit");
+        assert!(cfg.taskbar_enabled);
+        assert_eq!(cfg.taskbar_position, "right");
+        assert_eq!(cfg.taskbar_density, "standard");
+        assert_eq!(cfg.taskbar_offset_x, 0);
+        assert!(!cfg.auto_hide_after_switch);
+    }
+
+    #[test]
+    fn test_legacy_orb_and_taskbar_config_migration() {
+        let legacy = serde_json::json!({
+            "auto_collapse_after_switch": true,
+            "taskbar_position": "INVALID",
+            "taskbar_density": "COMPACT",
+            "taskbar_offset_x": -999,
+            "window": {
+                "x": 120,
+                "y": 80,
+                "width": 520,
+                "height": 540,
+                "topmost": true,
+                "orb_x": 1800,
+                "orb_y": 500,
+                "orb_dock": "right",
+                "orb_anchor": 500
+            },
+            "project": {
+                "path": "C:/projects/demo"
+            }
+        });
+        let cfg = validate_raw(legacy).unwrap();
+        assert!(cfg.auto_hide_after_switch);
+        assert_eq!(cfg.widget_mode, "taskbar");
+        assert!(cfg.taskbar_enabled);
+        assert_eq!(cfg.window.orb_x, Some(1800));
+        assert_eq!(cfg.window.orb_y, Some(500));
+        assert_eq!(cfg.taskbar_position, "right");
+        assert_eq!(cfg.taskbar_density, "compact");
+        assert_eq!(cfg.taskbar_offset_x, -600);
+
+        // New key overrides legacy key when both exist; widget_mode supports orb/none/legacy fallback
+        let both = serde_json::json!({
+            "auto_collapse_after_switch": true,
+            "auto_hide_after_switch": false,
+            "widget_mode": "ORB",
+            "taskbar_enabled": false,
+            "taskbar_offset_x": 999,
+            "project": {
+                "path": "C:/projects/demo"
+            }
+        });
+        let cfg2 = validate_raw(both).unwrap();
+        assert!(!cfg2.auto_hide_after_switch);
+        assert_eq!(cfg2.widget_mode, "orb");
+        assert!(!cfg2.taskbar_enabled);
+        assert_eq!(cfg2.taskbar_offset_x, 600);
+
+        let legacy_off = serde_json::json!({
+            "taskbar_enabled": false,
+            "project": { "path": "C:/projects/demo" }
+        });
+        let cfg3 = validate_raw(legacy_off).unwrap();
+        assert_eq!(cfg3.widget_mode, "none");
+        assert!(!cfg3.taskbar_enabled);
     }
 
     #[test]
@@ -1128,5 +1301,32 @@ mod tests {
             Some(&local_app),
             &pf,
         ));
+    }
+
+    #[test]
+    fn test_theme_mode_defaults_and_normalization() {
+        let base = serde_json::json!({
+            "project": { "path": "C:/demo" }
+        });
+        let cfg = validate_raw(base).unwrap();
+        assert_eq!(cfg.theme_mode, "system");
+
+        let light = serde_json::json!({
+            "theme_mode": " Light ",
+            "project": { "path": "C:/demo" }
+        });
+        assert_eq!(validate_raw(light).unwrap().theme_mode, "light");
+
+        let dark = serde_json::json!({
+            "theme_mode": "DARK",
+            "project": { "path": "C:/demo" }
+        });
+        assert_eq!(validate_raw(dark).unwrap().theme_mode, "dark");
+
+        let bogus = serde_json::json!({
+            "theme_mode": "neon",
+            "project": { "path": "C:/demo" }
+        });
+        assert_eq!(validate_raw(bogus).unwrap().theme_mode, "system");
     }
 }

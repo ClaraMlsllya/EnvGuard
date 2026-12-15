@@ -9,11 +9,11 @@ use crate::config::{
 use crate::env_io::{backup_folder_for_project, read_bytes};
 use crate::evaluator::{display_value, normalize, parse_env, EnvLevel};
 use crate::log::{log_rollback, log_switch};
-use crate::orb::{do_collapse_to_orb, do_hide_to_tray};
+use crate::panel::{do_hide_to_taskbar, sync_dashboard_topmost};
 use crate::runner::parse_wsl_path;
 use crate::state::{
     AlertSettingsPayload, AppState, DetectResponse, DetectedProject, EnvSnapshot, InnerState,
-    SettingsPayload,
+    SettingsPayload, TaskbarSettingsPayload,
 };
 use crate::switcher::{execute_switch, prepare_switch, SwitchPreparation, SwitchResult};
 use crate::tray::MENU_TOGGLE_ALERT;
@@ -267,7 +267,7 @@ pub async fn save_settings(
     } else {
         payload.php_bin.trim().to_string()
     };
-    next_cfg.auto_collapse_after_switch = payload.auto_collapse_after_switch;
+    next_cfg.auto_hide_after_switch = payload.auto_hide_after_switch;
     next_cfg.auto_check_updates = payload.auto_check_updates;
     next_cfg.autostart = payload.autostart;
     next_cfg.global_shortcut = payload.global_shortcut.trim().to_string();
@@ -283,10 +283,39 @@ pub async fn save_settings(
     if let Some(v) = payload.alert_watermark_show_db {
         next_cfg.alert_watermark_show_db = v;
     }
+    if let Some(ref mode_raw) = payload.theme_mode {
+        next_cfg.theme_mode = crate::config::normalize_theme_mode(mode_raw);
+    }
+    if let Some(ref mode_raw) = payload.widget_mode {
+        next_cfg.widget_mode = crate::config::normalize_widget_mode(mode_raw);
+        next_cfg.taskbar_enabled = next_cfg.widget_mode == "taskbar";
+    } else if let Some(v) = payload.taskbar_enabled {
+        next_cfg.widget_mode = if v {
+            "taskbar".to_string()
+        } else {
+            "none".to_string()
+        };
+        next_cfg.taskbar_enabled = v;
+    }
+    if let Some(ref v) = payload.taskbar_position {
+        next_cfg.taskbar_position = if v.trim().eq_ignore_ascii_case("left") {
+            "left".to_string()
+        } else {
+            "right".to_string()
+        };
+    }
+    if let Some(ref v) = payload.taskbar_density {
+        next_cfg.taskbar_density = if v.trim().eq_ignore_ascii_case("compact") {
+            "compact".to_string()
+        } else {
+            "standard".to_string()
+        };
+    }
+    if let Some(v) = payload.taskbar_offset_x {
+        next_cfg.taskbar_offset_x = v.clamp(-600, 600);
+    }
 
-    // Serialize all config.json persistence with tray/topmost/orb-drag saves via `config_io_lock` (R3-7).
-    // Stop old watcher first, sync live runtime fields into `next_cfg`, write disk while holding
-    // `config_io_lock`, and commit in-memory state only after disk save succeeds (zero lost state on error).
+    // Serialize all config.json persistence with tray/topmost/taskbar/alert saves via `config_io_lock`.
     let backup_count = count_backups(&next_cfg, &state.data_dir);
     let _cfg_io = state.config_io_lock.lock().unwrap();
     let same_project = {
@@ -297,18 +326,14 @@ pub async fn save_settings(
         g.watcher_force_tx = None;
         g.config_gen = g.config_gen.wrapping_add(1);
         next_cfg.alert_muted = g.alert_muted;
-        if let Some((ox, oy)) = g.orb.pos {
-            next_cfg.window.orb_x = Some(ox);
-            next_cfg.window.orb_y = Some(oy);
-        }
-        next_cfg.window.orb_dock = g.orb.dock_edge.clone();
-        next_cfg.window.orb_anchor = g.orb.dock_anchor;
         if let Some(ref prev) = g.config {
             next_cfg.window.x = prev.window.x;
             next_cfg.window.y = prev.window.y;
             next_cfg.window.width = prev.window.width;
             next_cfg.window.height = prev.window.height;
-            // Preserve live quick-alert preferences when omitted by SettingsDrawer
+            next_cfg.window.orb_x = prev.window.orb_x;
+            next_cfg.window.orb_y = prev.window.orb_y;
+            // Preserve live quick-alert and widget preferences when omitted by SettingsDrawer
             if payload.alert_border_enabled.is_none() {
                 next_cfg.alert_border_enabled = prev.alert_border_enabled;
             }
@@ -320,6 +345,19 @@ pub async fn save_settings(
             }
             if payload.alert_watermark_show_db.is_none() {
                 next_cfg.alert_watermark_show_db = prev.alert_watermark_show_db;
+            }
+            if payload.widget_mode.is_none() && payload.taskbar_enabled.is_none() {
+                next_cfg.widget_mode = prev.widget_mode.clone();
+                next_cfg.taskbar_enabled = prev.widget_mode == "taskbar";
+            }
+            if payload.taskbar_position.is_none() {
+                next_cfg.taskbar_position = prev.taskbar_position.clone();
+            }
+            if payload.taskbar_density.is_none() {
+                next_cfg.taskbar_density = prev.taskbar_density.clone();
+            }
+            if payload.taskbar_offset_x.is_none() {
+                next_cfg.taskbar_offset_x = prev.taskbar_offset_x;
             }
         }
         g.config
@@ -337,6 +375,7 @@ pub async fn save_settings(
     {
         let mut g = state.inner.lock().unwrap();
         g.config = Some(next_cfg.clone());
+        g.widget_preview = None;
         g.config_error = None;
         g.last_poll = None;
         g.last_error_sig = None;
@@ -348,9 +387,7 @@ pub async fn save_settings(
     }
     drop(_cfg_io);
 
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.set_always_on_top(next_cfg.window.topmost);
-    }
+    sync_dashboard_topmost(&app, next_cfg.window.topmost);
 
     // Apply OS-level side effects only AFTER `config.json` has been persisted and committed
     let shortcut_err = apply_global_shortcut(&app, &next_cfg.global_shortcut);
@@ -359,6 +396,7 @@ pub async fn save_settings(
     }
 
     restart_watcher(&app);
+    sync_side_effects_and_emit(&app);
     if let Some(err) = shortcut_err {
         emit_toast(&app, format!("配置已保存，但快捷键未生效：{}", err), "warning");
     } else {
@@ -473,25 +511,25 @@ pub async fn cmd_execute_switch(
         trigger_watcher_refresh(&app);
         spawn_post_switch_commands(app.clone(), cfg.clone());
         // If Laravel config cache is still present, keep main window open so cache-clear status
-        // or failures are clearly visible instead of hiding behind the orb (B06).
-        if cfg.auto_collapse_after_switch && !post_switch_cached {
-            let app_collapse = app.clone();
+        // or failures are clearly visible instead of hiding behind the taskbar (B06).
+        if cfg.auto_hide_after_switch && !post_switch_cached {
+            let app_hide = app.clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(260)).await;
-                let can_collapse = {
-                    let st = app_collapse.state::<Arc<AppState>>();
+                let can_hide = {
+                    let st = app_hide.state::<Arc<AppState>>();
                     let g = st.inner.lock().unwrap();
-                    !st.exiting.load(Ordering::Relaxed)
+                    !st.exiting.load(Ordering::SeqCst)
                         && !g.busy
-                        && !g.collapsed
+                        && g.main_visible
                         && !g.prod_cache_sticky
                         && g.last_poll
                             .as_ref()
                             .map(|p| p.level != EnvLevel::Error && !p.config_cached)
                             .unwrap_or(false)
                 };
-                if can_collapse {
-                    do_collapse_to_orb(&app_collapse);
+                if can_hide {
+                    do_hide_to_taskbar(&app_hide);
                 }
             });
         }
@@ -683,11 +721,100 @@ pub fn cmd_toggle_topmost(app: AppHandle, state: State<'_, Arc<AppState>>) -> bo
         let _ = save_config(&cfg, None);
     }
     drop(_cfg_io);
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.set_always_on_top(next);
-    }
+    sync_dashboard_topmost(&app, next);
     sync_side_effects_and_emit(&app);
     next
+}
+
+#[tauri::command]
+pub async fn cmd_update_taskbar_settings(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    payload: TaskbarSettingsPayload,
+) -> Result<EnvSnapshot, String> {
+    let state_arc = Arc::clone(state.inner());
+    let app_clone = app.clone();
+    tokio::task::spawn_blocking(move || -> Result<EnvSnapshot, String> {
+        let position = if payload.position.trim().eq_ignore_ascii_case("left") {
+            "left".to_string()
+        } else {
+            "right".to_string()
+        };
+        let density = if payload.density.trim().eq_ignore_ascii_case("compact") {
+            "compact".to_string()
+        } else {
+            "standard".to_string()
+        };
+        let widget_mode = match payload.mode.as_deref() {
+            Some(m) => crate::config::normalize_widget_mode(m),
+            None => {
+                if payload.enabled {
+                    "taskbar".to_string()
+                } else {
+                    "none".to_string()
+                }
+            }
+        };
+        let taskbar_enabled = widget_mode == "taskbar";
+        let offset_x = payload.offset_x.clamp(-600, 600);
+
+        let _cfg_io = state_arc.config_io_lock.lock().unwrap();
+        let staged_cfg = {
+            let g = state_arc.inner.lock().unwrap();
+            let Some(ref cur) = g.config else {
+                return Err("尚未配置项目".to_string());
+            };
+            let mut cloned = cur.clone();
+            cloned.widget_mode = widget_mode.clone();
+            cloned.taskbar_enabled = taskbar_enabled;
+            cloned.taskbar_position = position.clone();
+            cloned.taskbar_density = density.clone();
+            cloned.taskbar_offset_x = offset_x;
+            cloned.alert_muted = g.alert_muted;
+            cloned
+        };
+
+        if payload.persist {
+            if let Err(err) = save_config(&staged_cfg, None) {
+                return Err(format!("保存状态组件设置失败：{}", err));
+            }
+            let mut g = state_arc.inner.lock().unwrap();
+            g.widget_preview = None;
+            if let Some(ref mut cur) = g.config {
+                cur.widget_mode = widget_mode;
+                cur.taskbar_enabled = taskbar_enabled;
+                cur.taskbar_position = position;
+                cur.taskbar_density = density;
+                cur.taskbar_offset_x = offset_x;
+            }
+        } else {
+            // Live preview NEVER mutates `g.config` so concurrent `OrbMoved` or exit saves
+            // cannot accidentally persist an uncommitted preview mode to disk.
+            let mut g = state_arc.inner.lock().unwrap();
+            let matches_saved = g.config.as_ref().is_some_and(|cur| {
+                cur.widget_mode == widget_mode
+                    && cur.taskbar_position == position
+                    && cur.taskbar_density == density
+                    && cur.taskbar_offset_x == offset_x
+            });
+            g.widget_preview = if matches_saved {
+                None
+            } else {
+                Some(crate::state::WidgetPreviewOverride {
+                    mode: widget_mode,
+                    position,
+                    density,
+                    offset_x,
+                })
+            };
+        }
+        drop(_cfg_io);
+
+        sync_side_effects_and_emit(&app_clone);
+        Ok(state_arc.build_snapshot())
+    })
+    .await
+    .map_err(|e| format!("更新任务栏设置失败：{}", e))?
 }
 
 fn apply_alert_settings_to_config(
@@ -799,6 +926,33 @@ pub async fn cmd_update_alert_settings(
     .map_err(|e| format!("更新提醒设置失败：{}", e))?
 }
 
+pub(crate) fn apply_main_window_theme(app: &AppHandle, dark: bool, follow_system: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        let bg = if dark {
+            tauri::window::Color(16, 18, 22, 255)
+        } else {
+            tauri::window::Color(247, 248, 251, 255)
+        };
+        let _ = win.set_background_color(Some(bg));
+        // When following Windows system theme, pass `None` so WebView2's
+        // `PreferredColorScheme` resets to Auto instead of remaining pinned
+        // to an explicit Dark/Light override from an earlier preview.
+        let theme = if follow_system {
+            None
+        } else if dark {
+            Some(tauri::Theme::Dark)
+        } else {
+            Some(tauri::Theme::Light)
+        };
+        let _ = win.set_theme(theme);
+    }
+}
+
+#[tauri::command]
+pub fn cmd_sync_window_theme(app: AppHandle, dark: bool, follow_system: Option<bool>) {
+    apply_main_window_theme(&app, dark, follow_system.unwrap_or(false));
+}
+
 #[tauri::command]
 pub fn cmd_toggle_alert_mute(app: AppHandle) {
     handle_native_menu_action(&app, MENU_TOGGLE_ALERT);
@@ -806,7 +960,7 @@ pub fn cmd_toggle_alert_mute(app: AppHandle) {
 
 #[tauri::command]
 pub fn cmd_hide_to_tray(app: AppHandle) {
-    do_hide_to_tray(&app);
+    do_hide_to_taskbar(&app);
 }
 
 #[tauri::command]
@@ -820,7 +974,7 @@ pub fn cmd_handle_close_button(app: AppHandle, state: State<'_, Arc<AppState>>) 
         .map(|c| c.close_action.clone())
         .unwrap_or_else(|| "exit".to_string());
     if close_action == "minimize" {
-        do_hide_to_tray(&app);
+        do_hide_to_taskbar(&app);
     } else {
         do_exit_app(&app);
     }
@@ -917,13 +1071,14 @@ mod tests {
     #[test]
     fn test_commit_alert_settings_preserves_concurrent_watcher_unmute() {
         use crate::evaluator::EnvMetaPreview;
-        use crate::state::OrbRuntime;
+        use crate::state::WindowMode;
         use crate::watcher::PollOutcome;
 
         let mut cfg = default_config("C:\\projects\\demo");
         cfg.alert_muted = true;
         let mut inner = InnerState {
             config: Some(cfg.clone()),
+            widget_preview: None,
             config_error: None,
             config_gen: 1,
             last_poll: None,
@@ -931,21 +1086,19 @@ mod tests {
             last_error_sig: None,
             backup_count: 0,
             busy: false,
-            collapsed: false,
+            window_mode: WindowMode::Dashboard,
+            applied_window_mode: WindowMode::Dashboard,
             main_visible: true,
+            flyout_anchor: None,
+            flyout_from_tray: false,
+            flyout_logical_height: 292.0,
+            flyout_blur_locked: false,
+            flyout_opened_at: None,
+            last_flyout_hidden_at: None,
             alert_muted: true,
             prod_cache_sticky: false,
             shortcut_active: false,
             shortcut_error: None,
-            orb: OrbRuntime {
-                pos: None,
-                dock_edge: None,
-                dock_anchor: None,
-                peeked: false,
-                wait_hover_leave: false,
-                dragging: false,
-                drag_offset: (0, 0),
-            },
             watcher_handle: None,
             watcher_force_tx: None,
         };

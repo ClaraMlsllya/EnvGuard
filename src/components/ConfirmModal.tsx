@@ -68,12 +68,12 @@ export function ConfirmModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d0f15]/45 dark:bg-black/70 backdrop-blur-sm p-4">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-[420px] rounded-2xl bg-[#1D1214] border border-[#FF4D4D]/45 shadow-[0_18px_50px_rgba(0,0,0,0.7)] overflow-hidden"
+        className="w-full max-w-[420px] rounded-[14px] bg-elevated dark:bg-surface-prod border border-rose-300 dark:border-rose-500/45 shadow-modal overflow-hidden"
       >
-        <div data-tauri-drag-region className="h-1.5 hazard-stripe w-full" />
+        <div data-tauri-drag-region className="h-[3px] hazard-stripe w-full" />
 
         <div className="p-4 space-y-3.5">
           <div
@@ -84,37 +84,37 @@ export function ConfirmModal({
               data-tauri-drag-region
               className="flex items-center gap-2.5 pointer-events-none"
             >
-              <div className="w-8 h-8 rounded-xl bg-[#FF4D4D]/15 border border-[#FF4D4D]/35 flex items-center justify-center text-[#FF5252]">
+              <div className="w-8 h-8 rounded-lg bg-rose-50 border border-rose-200 dark:bg-rose-500/15 dark:border-rose-400/35 flex items-center justify-center text-rose-600 dark:text-rose-400">
                 <AlertTriangle className="w-4 h-4" />
               </div>
               <div>
-                <h2 className="text-[15px] font-bold text-[#FF6B6B]">
+                <h2 className="text-[15px] font-bold text-rose-700 dark:text-rose-300">
                   {data.title}
                 </h2>
-                <p className="text-[11px] text-white/55">{data.subtitle}</p>
+                <p className="text-[11px] text-ink-muted">{data.subtitle}</p>
               </div>
             </div>
             <button
               type="button"
               onClick={onCancel}
               disabled={submitting}
-              className="p-1 rounded-lg text-white/45 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              className="pressable p-1 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Visual Diff Box */}
-          <div className="rounded-xl bg-black/35 border border-white/[0.07] p-3 space-y-1.5">
-            <div className="text-[10px] uppercase tracking-wider text-white/40">
+          <div className="rounded-xl bg-recessed border border-hairline p-3 space-y-1.5">
+            <div className="text-[10px] uppercase tracking-wider text-ink-subtle">
               DB_DATABASE 变更预览
             </div>
             <div className="flex items-center gap-2 text-[13px] font-mono-code">
-              <span className="truncate text-white/75 bg-white/[0.05] px-2 py-1 rounded-md max-w-[165px]">
+              <span className="truncate text-ink-secondary bg-surface border border-hairline px-2 py-1 rounded-md max-w-[165px]">
                 {data.currentDb}
               </span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#FF5252] shrink-0" />
-              <span className="truncate text-[#FF8A80] font-semibold bg-[#FF4D4D]/15 border border-[#FF4D4D]/35 px-2 py-1 rounded-md max-w-[175px]">
+              <ArrowRight className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
+              <span className="truncate text-rose-700 font-semibold bg-rose-50 border border-rose-300 dark:text-rose-200 dark:bg-rose-500/15 dark:border-rose-400/35 px-2 py-1 rounded-md max-w-[175px]">
                 {data.targetDb}
               </span>
             </div>
@@ -122,8 +122,8 @@ export function ConfirmModal({
 
           {/* Password Input */}
           <div className="space-y-1.5">
-            <label className="text-[12px] text-white/75 flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5 text-[#FF6B6B]" />
+            <label className="text-[12px] text-ink-secondary flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
               <span>输入生产切换密码</span>
             </label>
             <div
@@ -137,13 +137,13 @@ export function ConfirmModal({
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={submitting}
                 placeholder="请输入切换密码并按回车确认"
-                className="w-full h-9 pl-3 pr-9 rounded-xl bg-black/45 border border-white/15 focus:border-[#FF5252] focus:outline-none text-[13px] text-white placeholder:text-white/30"
+                className="w-full h-9 pl-3 pr-9 rounded-lg bg-surface dark:bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400 focus:outline-none text-[13px] text-ink placeholder:text-ink-subtle"
               />
               <button
                 type="button"
                 tabIndex={-1}
                 onClick={() => setShowPwd((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-white/45 hover:text-white/80 cursor-pointer"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
               >
                 {showPwd ? (
                   <EyeOff className="w-4 h-4" />
@@ -153,7 +153,7 @@ export function ConfirmModal({
               </button>
             </div>
             {errorText && (
-              <p className="text-[11px] text-[#FF8A80] leading-snug">
+              <p className="text-[11px] text-rose-600 dark:text-rose-300 leading-snug">
                 {errorText}
               </p>
             )}
@@ -164,14 +164,14 @@ export function ConfirmModal({
               type="button"
               onClick={onCancel}
               disabled={submitting}
-              className="h-8 px-3.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-[12px] text-white/80 transition-colors cursor-pointer"
+              className="pressable h-8 px-3.5 rounded-lg bg-recessed hover:bg-hover border border-hairline text-[12px] text-ink-secondary hover:text-ink cursor-pointer"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={!password || submitting}
-              className="h-8 px-4 rounded-lg bg-[#E53935] hover:bg-[#D32F2F] disabled:opacity-40 text-[12px] font-semibold text-white transition-colors cursor-pointer"
+              className="pressable h-8 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400 disabled:opacity-40 text-[12px] font-semibold text-white cursor-pointer"
             >
               {submitting
                 ? "执行中…"

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   AlertTriangle,
   Check,
@@ -10,24 +9,29 @@ import {
   Lock,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
 } from "lucide-react";
 import { api } from "./api";
 import { AlertQuickControl } from "./components/AlertQuickControl";
 import { BackupDrawer } from "./components/BackupDrawer";
 import { ConfirmModal, type ConfirmModalData } from "./components/ConfirmModal";
+import { FlyoutView } from "./components/FlyoutView";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { TitleBar } from "./components/TitleBar";
 import { UpdateModal } from "./components/UpdateModal";
+import { applyThemeMode, normalizeThemeMode } from "./theme";
 import type {
   BackupItem,
   EnvSnapshot,
+  ThemeMode,
   ToastPayload,
   UpdateInfo,
   UpdateProgressPayload,
+  WindowMode,
 } from "./types";
 
-function truncateMiddle(text: string, maxLen = 54): string {
+function truncateMiddle(text: string, maxLen = 50): string {
   if (text.length <= maxLen) return text;
   const keep = Math.floor((maxLen - 1) / 2);
   return `${text.slice(0, keep)}…${text.slice(text.length - keep)}`;
@@ -51,18 +55,26 @@ export function App() {
     useState<UpdateProgressPayload | null>(null);
   const [updateError, setUpdateError] = useState("");
   const [pageHidden, setPageHidden] = useState(() => document.hidden);
+  const [themePreview, setThemePreview] = useState<ThemeMode | null>(null);
+  const [isDarkTheme, setIsDarkTheme] = useState(() =>
+    document.documentElement.classList.contains("dark")
+  );
   const toastTimer = useRef<number | null>(null);
+  const prevWindowModeRef = useRef<WindowMode | null>(null);
 
-  const showToast = useCallback((text: string, kind: ToastPayload["kind"] = "info") => {
-    setToast({ text, kind });
-    if (toastTimer.current) {
-      window.clearTimeout(toastTimer.current);
-    }
-    toastTimer.current = window.setTimeout(() => {
-      setToast(null);
-      toastTimer.current = null;
-    }, 4500);
-  }, []);
+  const showToast = useCallback(
+    (text: string, kind: ToastPayload["kind"] = "info") => {
+      setToast({ text, kind });
+      if (toastTimer.current) {
+        window.clearTimeout(toastTimer.current);
+      }
+      toastTimer.current = window.setTimeout(() => {
+        setToast(null);
+        toastTimer.current = null;
+      }, 4500);
+    },
+    []
+  );
 
   useEffect(() => {
     let disposed = false;
@@ -71,6 +83,12 @@ export function App() {
       try {
         const initial = await api.getInitialState();
         if (disposed) return;
+        const dark = applyThemeMode(normalizeThemeMode(initial.theme_mode), {
+          systemDark: initial.system_dark,
+          persistStorage: true,
+          syncNative: true,
+        });
+        setIsDarkTheme(dark);
         setSnapshot(initial);
         if (!initial.initialized) {
           setSettingsOpen(true);
@@ -85,9 +103,9 @@ export function App() {
         }
       } finally {
         if (!disposed) {
-          // Reveal window only after first React render commit to eliminate white flash
+          // Hand off first-frame reveal to backend lifecycle lock (eliminates white flash & race)
           requestAnimationFrame(() => {
-            void getCurrentWindow().show();
+            void api.frontendReady();
           });
         }
       }
@@ -120,6 +138,9 @@ export function App() {
 
     return () => {
       disposed = true;
+      if (toastTimer.current) {
+        window.clearTimeout(toastTimer.current);
+      }
       document.removeEventListener("visibilitychange", onVisibilityChange);
       void unlistenState.then((fn) => fn());
       void unlistenToast.then((fn) => fn());
@@ -127,6 +148,39 @@ export function App() {
       void unlistenUpdateProgress.then((fn) => fn());
     };
   }, [showToast]);
+
+  // Clear Dashboard transient overlays when transitioning from Dashboard into Flyout
+  useEffect(() => {
+    const mode = snapshot?.window_mode ?? null;
+    if (prevWindowModeRef.current === "dashboard" && mode === "flyout") {
+      setConfirmData(null);
+      setBackupsOpen(false);
+      setUpdateModalOpen(false);
+      setThemePreview(null);
+      if (snapshot?.initialized) {
+        setSettingsOpen(false);
+      }
+    }
+    prevWindowModeRef.current = mode;
+  }, [snapshot?.window_mode, snapshot?.initialized]);
+
+  // Synchronize effective Light/Dark theme with config + authoritative Windows system theme
+  const effectiveThemeMode: ThemeMode =
+    themePreview ?? normalizeThemeMode(snapshot?.theme_mode);
+  const authoritativeSystemDark = snapshot?.system_dark;
+  const snapshotReady = snapshot !== null;
+
+  useEffect(() => {
+    if (!snapshotReady) return;
+    const dark = applyThemeMode(effectiveThemeMode, {
+      systemDark: authoritativeSystemDark,
+      persistStorage: themePreview === null,
+      syncNative: true,
+      // Re-sync native window when OS theme flips during an active SettingsDrawer preview
+      forceSync: themePreview !== null,
+    });
+    setIsDarkTheme(dark);
+  }, [snapshotReady, effectiveThemeMode, authoritativeSystemDark, themePreview]);
 
   const handleManualCheckUpdate = async () => {
     if (checkingUpdate) return;
@@ -200,7 +254,6 @@ export function App() {
         return;
       }
 
-      // Dev switch executes directly without password
       const res = await api.executeSwitch("dev", null, prep.snapshot_hash);
       if (!res.ok) {
         showToast(`切换失败：${res.message}`, "error");
@@ -243,7 +296,6 @@ export function App() {
         return;
       }
 
-      // Non-prod rollback executes immediately (current .env is auto-backed up first)
       const res = await api.executeRollback(
         item.filename,
         null,
@@ -309,14 +361,41 @@ export function App() {
     try {
       await navigator.clipboard.writeText(snapshot.db_value);
       setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
+      window.setTimeout(() => setCopied(false), 1600);
     } catch {
       showToast("复制失败", "error");
     }
   };
 
   if (!snapshot) {
-    return <div className="w-full h-full bg-[#121417]" />;
+    return <div className="w-full h-full bg-canvas" />;
+  }
+
+  const animationsPaused = pageHidden || !snapshot.main_visible;
+
+  // Compact Taskbar Flyout View (Single-WebView2 Dual-Mode)
+  if (snapshot.window_mode === "flyout") {
+    return (
+      <div
+        className={`w-full h-full ${animationsPaused ? "animations-paused" : ""}`}
+      >
+        <FlyoutView
+          snapshot={snapshot}
+          toast={toast}
+          onSnapshotUpdated={setSnapshot}
+          onShowToast={showToast}
+          onExpandDashboard={() => void api.showDashboard()}
+          onOpenSettingsInDashboard={() => {
+            setSettingsOpen(true);
+            void api.showDashboard();
+          }}
+          onOpenBackupsInDashboard={() => {
+            setBackupsOpen(true);
+            void api.showDashboard();
+          }}
+        />
+      </div>
+    );
   }
 
   const isProd = snapshot.level === "prod";
@@ -324,29 +403,41 @@ export function App() {
   const isError = snapshot.level === "error";
   const canSwitch = snapshot.initialized && !snapshot.busy && !isError;
 
-  const ambientBg = isProd
-    ? "radial-gradient(ellipse 90% 55% at 50% 0%, rgba(255, 45, 45, 0.24), transparent 72%)"
-    : isDev
-      ? "radial-gradient(ellipse 90% 55% at 50% 0%, rgba(182, 255, 59, 0.14), transparent 72%)"
-      : snapshot.level === "unknown"
-        ? "radial-gradient(ellipse 90% 55% at 50% 0%, rgba(255, 183, 77, 0.15), transparent 72%)"
-        : "radial-gradient(ellipse 90% 55% at 50% 0%, rgba(144, 164, 174, 0.14), transparent 72%)";
+  const ambientBg = isDarkTheme
+    ? isProd
+      ? "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(244, 63, 94, 0.22), transparent 72%)"
+      : isDev
+        ? "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(16, 185, 129, 0.14), transparent 72%)"
+        : snapshot.level === "unknown"
+          ? "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(245, 158, 11, 0.15), transparent 72%)"
+          : "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(148, 163, 184, 0.12), transparent 72%)"
+    : isProd
+      ? "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(244, 63, 94, 0.12), transparent 72%)"
+      : isDev
+        ? "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(16, 185, 129, 0.08), transparent 72%)"
+        : snapshot.level === "unknown"
+          ? "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(245, 158, 11, 0.10), transparent 72%)"
+          : "radial-gradient(ellipse 90% 52% at 50% 0%, rgba(148, 163, 184, 0.10), transparent 72%)";
 
-  const rootBg = isProd ? "bg-[#190C0E]" : "bg-[#121417]";
-  const animationsPaused =
-    pageHidden || snapshot.collapsed || !snapshot.main_visible;
+  const rootBg = isProd ? "bg-canvas-prod" : "bg-canvas";
+  const hostWarn = snapshot.risk_warnings.some((r) => r.includes("DB_HOST"));
+  const envWarn = snapshot.risk_warnings.some((r) => r.includes("APP_ENV"));
+  const debugWarn = snapshot.risk_warnings.some((r) => r.includes("APP_DEBUG"));
+  const hostValue = snapshot.meta.db_host
+    ? `${snapshot.meta.db_host}${snapshot.meta.db_port ? `:${snapshot.meta.db_port}` : ""}`
+    : "—";
 
   return (
     <div
-      className={`relative w-full h-full flex flex-col ${rootBg} text-white overflow-hidden transition-colors duration-300 ${
+      className={`relative w-full h-full flex flex-col ${rootBg} text-ink overflow-hidden transition-colors duration-200 ${
         animationsPaused ? "animations-paused" : ""
       }`}
       style={{ backgroundImage: ambientBg }}
     >
-      {/* Top Hazard Stripe in Production */}
-      {isProd && <div className="h-1 w-full hazard-stripe shrink-0" />}
+      {/* Refined Top Hazard Accent in Production */}
+      {isProd && <div className="h-[3px] w-full hazard-stripe shrink-0" />}
 
-      {/* Custom Frameless TitleBar */}
+      {/* Minimalist Frameless TitleBar */}
       <TitleBar
         level={snapshot.level}
         projectName={snapshot.project_name}
@@ -364,53 +455,59 @@ export function App() {
         }}
         onToggleTopmost={() => void api.toggleTopmost()}
         onOpenBackups={() => setBackupsOpen(true)}
-        onCollapse={() => void api.collapseToOrb()}
         onOpenSettings={() => setSettingsOpen(true)}
-        onMinimize={() => void api.hideToTray()}
+        onHideToTaskbar={() => void api.hideToTaskbar()}
         onClose={() => void api.handleCloseButton()}
       />
 
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col p-4 gap-3 min-h-0">
-        {/* Core Status Card */}
+      {/* Main Bento Dashboard */}
+      <main className="flex-1 flex flex-col p-3.5 gap-2.5 min-h-0">
+        {/* Bento 1: Hero Status & Recessed Dual-DB Switcher */}
         <section
-          className={`flex-1 rounded-2xl p-4 flex flex-col justify-between gap-3 border transition-all duration-300 min-h-0 ${
+          className={`rounded-[14px] p-4 border transition-all duration-200 space-y-3.5 shrink-0 ${
             isProd
-              ? "bg-[#221114]/90 border-[#FF4D4D]/60 prod-card-pulse"
-              : "bg-[#1A1D22]/90 border-white/[0.08]"
+              ? "bg-surface-prod border-rose-500/40 dark:border-rose-500/50 prod-card-pulse"
+              : "bg-surface border-transparent shadow-card dark:border-hairline"
           }`}
         >
-          {/* Card Header */}
+          {/* Header Row */}
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                {isProd && (
-                  <ShieldAlert className="w-5 h-5 text-[#FF5252] shrink-0" />
+                {isProd ? (
+                  <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
+                ) : isDev ? (
+                  <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 text-amber-500 dark:text-amber-400 shrink-0" />
                 )}
                 <h1
-                  className={`text-[22px] font-bold tracking-tight leading-tight ${
+                  className={`text-[21px] font-bold tracking-tight leading-tight ${
                     isProd
-                      ? "text-[#FF5A5A]"
+                      ? "text-rose-600 dark:text-rose-400"
                       : isDev
-                        ? "text-white"
+                        ? "text-ink"
                         : snapshot.level === "unknown"
-                          ? "text-[#FFB74D]"
-                          : "text-[#B0BEC5]"
+                          ? "text-amber-700 dark:text-amber-300"
+                          : "text-ink-secondary"
                   }`}
                 >
                   {snapshot.badge}
                 </h1>
               </div>
-              <p className="mt-1 text-[11px] text-white/45 flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                <span className="whitespace-nowrap">监听 {snapshot.env_field}</span>
-                <span aria-hidden="true">·</span>
+
+              <p className="mt-1 text-[11px] text-ink-muted flex flex-wrap items-center gap-x-1.5 gap-y-1">
                 <span className="whitespace-nowrap">
+                  监听 {snapshot.env_field}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="whitespace-nowrap tabular-nums">
                   {snapshot.watch_mode === "notify"
                     ? "实时文件监听"
                     : `每 ${snapshot.poll_ms}ms 轮询`}
                 </span>
                 {snapshot.is_wsl && (
-                  <span className="whitespace-nowrap px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25 text-[10px] leading-none">
+                  <span className="whitespace-nowrap px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-700 border border-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-400/25 text-[10px] leading-none">
                     WSL{snapshot.wsl_distro ? ` · ${snapshot.wsl_distro}` : ""}
                   </span>
                 )}
@@ -431,52 +528,129 @@ export function App() {
             />
           </div>
 
-          {/* Segmented Switcher */}
-          <div className="grid grid-cols-2 gap-2.5 my-2">
+          {/* Recessed Dual-DB Segmented Switcher (concentric 12px outer / 8px inner) */}
+          <div
+            className={`rounded-xl p-1 border grid grid-cols-2 gap-1 ${
+              isProd
+                ? "bg-recessed-prod border-rose-500/15 dark:border-hairline"
+                : "bg-recessed border-hairline"
+            }`}
+          >
             <button
               type="button"
               disabled={!canSwitch}
               onClick={() => void handleSwitchClick("dev")}
-              className={`h-12 rounded-full font-semibold text-[15px] flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`pressable rounded-lg px-3 py-2.5 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isDev
-                  ? "bg-[#B6FF3B] text-[#0B0D0E] shadow-[0_6px_20px_-4px_rgba(182,255,59,0.55)]"
-                  : "bg-white/[0.06] hover:bg-white/[0.12] text-white/65 hover:text-white border border-white/[0.06]"
+                  ? "bg-surface border border-emerald-500/40 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:shadow-[0_6px_18px_-8px_rgba(16,185,129,0.5),inset_0_1px_0_rgba(52,211,153,0.2)]"
+                  : "bg-transparent border border-transparent hover:bg-surface/70 dark:hover:bg-hover"
               }`}
             >
-              <span>开发</span>
+              <div className="flex items-center justify-between gap-1.5">
+                <span
+                  className={`text-[13.5px] font-semibold ${
+                    isDev
+                      ? "text-emerald-700 dark:text-emerald-300"
+                      : "text-ink-secondary"
+                  }`}
+                >
+                  开发环境
+                </span>
+                <span
+                  className={`w-2 h-2 rounded-full transition-opacity duration-150 ${
+                    isDev
+                      ? "bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)] opacity-100"
+                      : "bg-ink-subtle/40 opacity-40"
+                  }`}
+                />
+              </div>
+              <div
+                title={snapshot.dev_db}
+                className={`mt-0.5 font-mono-code text-[11px] truncate ${
+                  isDev
+                    ? "text-emerald-700/85 dark:text-emerald-200/90"
+                    : "text-ink-subtle"
+                }`}
+              >
+                {snapshot.dev_db || "未配置开发库"}
+              </div>
             </button>
 
             <button
               type="button"
               disabled={!canSwitch}
               onClick={() => void handleSwitchClick("prod")}
-              className={`h-12 rounded-full font-semibold text-[15px] flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`pressable rounded-lg px-3 py-2.5 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isProd
-                  ? "bg-[#FF4D4D] text-[#0E0505] shadow-[0_6px_22px_-4px_rgba(255,77,77,0.65)]"
-                  : "bg-white/[0.06] hover:bg-[#FF4D4D]/20 text-white/65 hover:text-[#FF8A80] border border-white/[0.06]"
+                  ? "bg-gradient-to-br from-rose-500 to-rose-600 border border-rose-600/85 shadow-[0_6px_18px_-6px_rgba(225,29,72,0.48)] dark:from-rose-500/24 dark:to-rose-500/18 dark:border-rose-400/50 dark:shadow-[0_6px_20px_-8px_rgba(244,63,94,0.58),inset_0_1px_0_rgba(251,113,133,0.22)]"
+                  : "bg-transparent border border-transparent hover:bg-rose-500/[0.08] dark:hover:bg-rose-500/10"
               }`}
             >
-              <Lock className="w-3.5 h-3.5 opacity-80" />
-              <span>生产</span>
+              <div className="flex items-center justify-between gap-1.5">
+                <span
+                  className={`text-[13.5px] font-semibold flex items-center gap-1.5 ${
+                    isProd
+                      ? "text-white dark:text-rose-300"
+                      : "text-ink-secondary"
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5 opacity-85" />
+                  <span>生产环境</span>
+                </span>
+                <span
+                  className={`w-2 h-2 rounded-full transition-opacity duration-150 ${
+                    isProd
+                      ? "bg-white dark:bg-rose-400 shadow-[0_0_8px_rgba(255,255,255,0.85)] dark:shadow-[0_0_8px_rgba(244,63,94,0.9)] opacity-100"
+                      : "bg-ink-subtle/40 opacity-40"
+                  }`}
+                />
+              </div>
+              <div
+                title={snapshot.prod_db}
+                className={`mt-0.5 font-mono-code text-[11px] truncate ${
+                  isProd
+                    ? "text-rose-100 dark:text-rose-200/90"
+                    : "text-ink-subtle"
+                }`}
+              >
+                {snapshot.prod_db || "未配置生产库"}
+              </div>
             </button>
           </div>
+        </section>
 
-          {/* DB Value Pill */}
-          <div className="rounded-xl bg-black/30 border border-white/[0.06] px-3 py-2.5 flex items-center justify-between gap-2">
+        {/* Bento 2: Active Database & Runtime Context Metrics */}
+        <section
+          className={`rounded-[14px] p-3.5 border space-y-2.5 shrink-0 ${
+            isProd
+              ? "bg-surface-prod border-rose-500/22 shadow-card"
+              : "bg-surface border-transparent shadow-card dark:border-hairline"
+          }`}
+        >
+          {/* Active DB Row */}
+          <div className="rounded-lg bg-recessed border border-hairline px-3 py-2 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Database className="w-4 h-4 text-white/40 shrink-0" />
-              <span className="text-[11px] font-mono-code text-white/45 shrink-0">
-                DB:
+              <Database
+                className={`w-4 h-4 shrink-0 ${
+                  isProd
+                    ? "text-rose-500 dark:text-rose-400/80"
+                    : isDev
+                      ? "text-emerald-600 dark:text-emerald-400/80"
+                      : "text-ink-subtle"
+                }`}
+              />
+              <span className="text-[10px] font-mono-code uppercase tracking-wider text-ink-subtle shrink-0">
+                DB
               </span>
               <span
-                className={`font-mono-code text-[16px] font-bold truncate ${
+                className={`font-mono-code text-[15px] font-bold truncate ${
                   isProd
-                    ? "text-[#FF6B6B]"
+                    ? "text-rose-700 dark:text-rose-300"
                     : isDev
-                      ? "text-[#B6FF3B]"
+                      ? "text-emerald-700 dark:text-emerald-300"
                       : snapshot.level === "unknown"
-                        ? "text-[#FFB74D]"
-                        : "text-white/50"
+                        ? "text-amber-700 dark:text-amber-300"
+                        : "text-ink-secondary"
                 }`}
                 title={snapshot.db_display}
               >
@@ -489,133 +663,158 @@ export function App() {
                 type="button"
                 onClick={() => void handleCopyDb()}
                 title="复制当前库名"
-                className="h-7 px-2 rounded-lg text-[11px] text-white/50 hover:text-white hover:bg-white/[0.08] flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
+                className="pressable h-7 px-2 rounded-md text-[11px] text-ink-muted hover:text-ink hover:bg-hover flex items-center gap-1 shrink-0 cursor-pointer"
               >
                 {copied ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-[#B6FF3B]" />
-                    <span className="text-[#B6FF3B]">已复制</span>
+                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-emerald-700 dark:text-emerald-300">已复制</span>
                   </>
                 ) : (
-                  <Copy className="w-3.5 h-3.5" />
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>复制</span>
+                  </>
                 )}
               </button>
             )}
           </div>
 
-          {/* Read-only Safety Context Chips (APP_ENV / DB_HOST / APP_DEBUG) */}
-          {!isError &&
-            (snapshot.meta.app_env ||
-              snapshot.meta.db_host ||
-              snapshot.meta.app_debug) && (
-              <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                {snapshot.meta.db_host && (
-                  <span
-                    className={`px-2 py-0.5 rounded-md font-mono-code text-[10px] border truncate max-w-[200px] ${
-                      snapshot.risk_warnings.some((r) => r.includes("DB_HOST"))
-                        ? "bg-orange-500/20 border-orange-400/50 text-orange-200 font-semibold"
-                        : "bg-white/[0.04] border-white/[0.07] text-white/55"
-                    }`}
-                    title={`DB_HOST=${snapshot.meta.db_host}${
-                      snapshot.meta.db_port ? `:${snapshot.meta.db_port}` : ""
-                    }`}
-                  >
-                    HOST: {snapshot.meta.db_host}
-                    {snapshot.meta.db_port ? `:${snapshot.meta.db_port}` : ""}
-                  </span>
-                )}
-                {snapshot.meta.app_env && (
-                  <span
-                    className={`px-2 py-0.5 rounded-md font-mono-code text-[10px] border ${
-                      snapshot.risk_warnings.some((r) => r.includes("APP_ENV"))
-                        ? "bg-orange-500/20 border-orange-400/50 text-orange-200 font-semibold"
-                        : "bg-white/[0.04] border-white/[0.07] text-white/55"
-                    }`}
-                  >
-                    ENV: {snapshot.meta.app_env}
-                  </span>
-                )}
-                {snapshot.meta.app_debug && (
-                  <span
-                    className={`px-2 py-0.5 rounded-md font-mono-code text-[10px] border ${
-                      snapshot.risk_warnings.some((r) => r.includes("APP_DEBUG"))
-                        ? "bg-[#FF4D4D]/25 border-[#FF5252]/60 text-[#FF9E9E] font-semibold"
-                        : "bg-white/[0.04] border-white/[0.07] text-white/55"
-                    }`}
-                  >
-                    DEBUG: {snapshot.meta.app_debug}
-                  </span>
-                )}
-              </div>
-            )}
-
-          {/* Multi-field Risk Warnings + Cache Alert + Error Action */}
-          {(snapshot.risk_warnings.length > 0 ||
-            snapshot.warnings.length > 0 ||
-            isError) && (
-            <div className="space-y-1.5 max-h-[140px] overflow-y-auto pr-0.5">
-              {snapshot.risk_warnings.map((rw, idx) => (
-                <div
-                  key={`risk-${idx}`}
-                  className="rounded-lg px-2.5 py-1.5 text-[11px] leading-snug flex items-start gap-1.5 bg-orange-500/18 border border-orange-400/45 text-orange-200 font-medium"
-                  title={rw}
-                >
-                  <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-orange-300 mt-0.5" />
-                  <span className="break-words min-w-0">{rw.replace(/^⚠\s*/, "")}</span>
+          {/* 3-Column Runtime Meta Cards */}
+          {!isError && (
+            <div className="grid grid-cols-3 gap-2">
+              <div
+                title={`DB_HOST=${hostValue}`}
+                className={`rounded-lg px-2.5 py-2 border min-w-0 ${
+                  hostWarn
+                    ? "bg-amber-50 border-amber-300 dark:bg-amber-500/14 dark:border-amber-400/45"
+                    : "bg-recessed border-hairline"
+                }`}
+              >
+                <div className="text-[9.5px] uppercase tracking-wider text-ink-subtle">
+                  DB_HOST
                 </div>
-              ))}
-              {snapshot.warnings.map((w, idx) => (
                 <div
-                  key={`${w}-${idx}`}
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] leading-snug flex items-center justify-between gap-2 ${
-                    isProd && idx === 0
-                      ? "bg-[#FF4D4D]/15 border border-[#FF4D4D]/35 text-[#FF9E9E]"
-                      : "bg-amber-500/12 border border-amber-400/25 text-amber-200"
+                  className={`mt-0.5 font-mono-code text-[11.5px] font-medium truncate ${
+                    hostWarn
+                      ? "text-amber-800 dark:text-amber-200"
+                      : "text-ink"
                   }`}
                 >
-                  <span className="flex items-start gap-1.5 min-w-0">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    <span className="break-words min-w-0">{w}</span>
-                  </span>
-
-                  {snapshot.config_cached && w.includes("配置已缓存") && (
-                    <button
-                      type="button"
-                      onClick={() => void api.runConfigClear()}
-                      className="px-2 py-0.5 rounded bg-amber-400/20 hover:bg-amber-400/35 text-amber-100 text-[10px] font-medium shrink-0 whitespace-nowrap cursor-pointer flex items-center gap-1"
-                    >
-                      <Sparkles className="w-3 h-3" />
-                      <span>立即清除</span>
-                    </button>
-                  )}
-
-                  {isError && (
-                    <button
-                      type="button"
-                      onClick={() => setSettingsOpen(true)}
-                      className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/20 text-white text-[10px] shrink-0 whitespace-nowrap cursor-pointer"
-                    >
-                      去设置
-                    </button>
-                  )}
+                  {hostValue}
                 </div>
-              ))}
+              </div>
+
+              <div
+                className={`rounded-lg px-2.5 py-2 border min-w-0 ${
+                  envWarn
+                    ? "bg-amber-50 border-amber-300 dark:bg-amber-500/14 dark:border-amber-400/45"
+                    : "bg-recessed border-hairline"
+                }`}
+              >
+                <div className="text-[9.5px] uppercase tracking-wider text-ink-subtle">
+                  APP_ENV
+                </div>
+                <div
+                  className={`mt-0.5 font-mono-code text-[11.5px] font-medium truncate ${
+                    envWarn
+                      ? "text-amber-800 dark:text-amber-200"
+                      : "text-ink"
+                  }`}
+                >
+                  {snapshot.meta.app_env || "—"}
+                </div>
+              </div>
+
+              <div
+                className={`rounded-lg px-2.5 py-2 border min-w-0 ${
+                  debugWarn
+                    ? "bg-rose-50 border-rose-300 dark:bg-rose-500/18 dark:border-rose-400/50"
+                    : "bg-recessed border-hairline"
+                }`}
+              >
+                <div className="text-[9.5px] uppercase tracking-wider text-ink-subtle">
+                  APP_DEBUG
+                </div>
+                <div
+                  className={`mt-0.5 font-mono-code text-[11.5px] font-medium truncate ${
+                    debugWarn
+                      ? "text-rose-700 dark:text-rose-200 font-semibold"
+                      : "text-ink"
+                  }`}
+                >
+                  {snapshot.meta.app_debug || "—"}
+                </div>
+              </div>
             </div>
           )}
         </section>
 
-        {/* Footer Info & Sync Bar */}
-        <footer className="shrink-0 flex items-center justify-between gap-2 px-1 text-[11px] text-white/45">
+        {/* Bento 3: Scrollable Warnings / Cache / Errors */}
+        <div className="flex-1 min-h-0 overflow-y-auto space-y-1.5 pr-0.5">
+          {snapshot.risk_warnings.map((rw, idx) => (
+            <div
+              key={`risk-${idx}`}
+              className="rounded-xl px-3 py-2 text-[11px] leading-snug flex items-start gap-2 bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-500/12 dark:border-amber-400/35 dark:text-amber-200 font-medium"
+              title={rw}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-300 mt-0.5" />
+              <span className="break-words min-w-0">
+                {rw.replace(/^⚠\s*/, "")}
+              </span>
+            </div>
+          ))}
+
+          {snapshot.warnings.map((w, idx) => (
+            <div
+              key={`${w}-${idx}`}
+              className={`rounded-xl px-3 py-2 text-[11px] leading-snug flex items-center justify-between gap-2 ${
+                isProd && idx === 0
+                  ? "bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-500/14 dark:border-rose-400/35 dark:text-rose-200"
+                  : "bg-amber-50 border border-amber-300/80 text-amber-900 dark:bg-amber-500/10 dark:border-amber-400/25 dark:text-amber-200"
+              }`}
+            >
+              <span className="flex items-start gap-2 min-w-0">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span className="break-words min-w-0">{w}</span>
+              </span>
+
+              {snapshot.config_cached && w.includes("配置已缓存") && (
+                <button
+                  type="button"
+                  onClick={() => void api.runConfigClear()}
+                  className="pressable px-2 py-1 rounded-md bg-amber-200/85 hover:bg-amber-300 text-amber-950 dark:bg-amber-400/20 dark:hover:bg-amber-400/35 dark:text-amber-100 text-[10.5px] font-medium shrink-0 whitespace-nowrap cursor-pointer flex items-center gap-1"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>立即清除</span>
+                </button>
+              )}
+
+              {isError && (
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  className="pressable px-2 py-1 rounded-md bg-hover hover:bg-recessed text-ink text-[10.5px] shrink-0 whitespace-nowrap cursor-pointer"
+                >
+                  去设置
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+
+        {/* Sleek Footer Bar */}
+        <footer className="shrink-0 flex items-center justify-between gap-2 pt-1.5 border-t border-hairline text-[11px] text-ink-muted">
           <button
             type="button"
             onClick={() => void api.openFolder("project")}
             title={`打开项目目录：${snapshot.project_path}`}
-            className="flex items-center gap-1.5 min-w-0 hover:text-white/80 transition-colors cursor-pointer"
+            className="pressable flex items-center gap-1.5 min-w-0 hover:text-ink cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5 shrink-0" />
             <span className="font-mono-code truncate">
               {snapshot.project_path
-                ? truncateMiddle(snapshot.project_path, 56)
+                ? truncateMiddle(snapshot.project_path, 52)
                 : "未选择项目目录"}
             </span>
           </button>
@@ -624,7 +823,7 @@ export function App() {
             {snapshot.shortcut_active && snapshot.global_shortcut && (
               <span
                 title="全局呼出/收起快捷键（可在设置中修改）"
-                className="px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] font-mono-code text-[9.5px] text-white/50"
+                className="px-1.5 py-0.5 rounded-md bg-recessed border border-hairline font-mono-code text-[9.5px] text-ink-secondary"
               >
                 {snapshot.global_shortcut}
               </span>
@@ -633,12 +832,14 @@ export function App() {
               type="button"
               onClick={() => void api.refreshNow()}
               title="点击立即同步"
-              className="flex items-center gap-1 shrink-0 hover:text-white/80 transition-colors cursor-pointer"
+              className="pressable flex items-center gap-1 shrink-0 hover:text-ink cursor-pointer"
             >
               <RefreshCw
-                className={`w-3 h-3 ${snapshot.busy ? "animate-spin text-[#B6FF3B]" : ""}`}
+                className={`w-3 h-3 ${snapshot.busy ? "animate-spin text-emerald-600 dark:text-emerald-400" : ""}`}
               />
-              <span>{snapshot.synced_at}</span>
+              <span className="font-mono-code text-[10.5px] tabular-nums">
+                {snapshot.synced_at}
+              </span>
             </button>
           </div>
         </footer>
@@ -648,14 +849,14 @@ export function App() {
       {toast && (
         <div className="pointer-events-none fixed bottom-10 left-1/2 -translate-x-1/2 z-50 max-w-[380px]">
           <div
-            className={`px-3.5 py-1.5 rounded-full text-[11px] font-medium shadow-lg border backdrop-blur-md truncate ${
+            className={`px-3.5 py-1.5 rounded-full text-[11px] font-medium shadow-popover border backdrop-blur-md truncate ${
               toast.kind === "error"
-                ? "bg-[#3A1416]/95 border-[#FF5252]/50 text-[#FF9E9E]"
+                ? "bg-rose-50/95 border-rose-300 text-rose-800 dark:bg-[#2C1217]/95 dark:border-rose-400/50 dark:text-rose-200"
                 : toast.kind === "warning"
-                  ? "bg-[#332710]/95 border-amber-400/45 text-amber-200"
+                  ? "bg-amber-50/95 border-amber-300 text-amber-900 dark:bg-[#2A2010]/95 dark:border-amber-400/45 dark:text-amber-200"
                   : toast.kind === "success"
-                    ? "bg-[#192A14]/95 border-[#B6FF3B]/45 text-[#D2FF8A]"
-                    : "bg-[#1D2128]/95 border-white/15 text-white/90"
+                    ? "bg-emerald-50/95 border-emerald-300 text-emerald-800 dark:bg-[#0F261D]/95 dark:border-emerald-400/45 dark:text-emerald-200"
+                    : "bg-[#0d0f15]/94 border-white/10 text-white dark:bg-elevated/96 dark:border-hairline-strong dark:text-ink"
             }`}
           >
             {toast.text}
@@ -667,6 +868,7 @@ export function App() {
       <BackupDrawer
         open={backupsOpen}
         busy={snapshot.busy}
+        escapeDisabled={Boolean(confirmData) || updateModalOpen}
         onClose={() => setBackupsOpen(false)}
         onRequestRollback={(item) => void handleRequestRollback(item)}
       />
@@ -678,11 +880,16 @@ export function App() {
         snapshot={snapshot}
         checkingUpdate={checkingUpdate}
         onCheckUpdate={() => void handleManualCheckUpdate()}
+        onPreviewTheme={setThemePreview}
         onSaved={(next) => {
+          setThemePreview(null);
           setSnapshot(next);
           setSettingsOpen(false);
         }}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setThemePreview(null);
+          setSettingsOpen(false);
+        }}
         onExitApp={() => void api.exitApp()}
       />
 

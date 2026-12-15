@@ -1,4 +1,9 @@
 export type EnvLevel = "dev" | "prod" | "unknown" | "error";
+export type WindowMode = "dashboard" | "flyout";
+export type WidgetMode = "taskbar" | "orb" | "none";
+export type ThemeMode = "system" | "light" | "dark";
+export type TaskbarPosition = "right" | "left";
+export type TaskbarDensity = "standard" | "compact";
 
 export interface EnvMetaPreview {
   app_env: string | null;
@@ -24,7 +29,7 @@ export interface EnvSnapshot {
   wsl_distro: string | null;
   watch_mode: string;
   busy: boolean;
-  collapsed: boolean;
+  window_mode: WindowMode;
   main_visible: boolean;
   alert_muted: boolean;
   alert_active: boolean;
@@ -42,14 +47,19 @@ export interface EnvSnapshot {
   close_action: "exit" | "minimize" | string;
   poll_ms: number;
   php_bin: string;
-  auto_collapse_after_switch: boolean;
+  auto_hide_after_switch: boolean;
+  theme_mode: ThemeMode | string;
+  system_dark: boolean;
+  widget_mode: WidgetMode | string;
+  taskbar_enabled: boolean;
+  taskbar_position: TaskbarPosition | string;
+  taskbar_density: TaskbarDensity | string;
+  taskbar_offset_x: number;
   autostart: boolean;
   auto_check_updates: boolean;
   global_shortcut: string;
   shortcut_active: boolean;
   shortcut_error: string | null;
-  orb_dock: string | null;
-  orb_peeked: boolean;
   backup_count: number;
   app_version: string;
   is_portable: boolean;
@@ -83,6 +93,15 @@ export interface AlertSettingsPayload {
   unmute_if_enabled?: boolean;
 }
 
+export interface TaskbarSettingsPayload {
+  mode?: WidgetMode;
+  enabled: boolean;
+  position: TaskbarPosition;
+  density: TaskbarDensity;
+  offset_x: number;
+  persist?: boolean;
+}
+
 export interface SettingsPayload {
   project_path: string;
   dev_db: string;
@@ -94,7 +113,7 @@ export interface SettingsPayload {
   topmost: boolean;
   poll_ms: number;
   php_bin: string;
-  auto_collapse_after_switch: boolean;
+  auto_hide_after_switch: boolean;
   autostart: boolean;
   auto_check_updates: boolean;
   global_shortcut: string;
@@ -102,6 +121,12 @@ export interface SettingsPayload {
   alert_watermark_enabled?: boolean;
   alert_watermark_opacity?: number;
   alert_watermark_show_db?: boolean;
+  theme_mode?: ThemeMode;
+  widget_mode?: WidgetMode;
+  taskbar_enabled?: boolean;
+  taskbar_position?: TaskbarPosition;
+  taskbar_density?: TaskbarDensity;
+  taskbar_offset_x?: number;
 }
 
 export interface SwitchPreview {
@@ -172,11 +197,6 @@ export interface RollbackResult {
   invalid_password: boolean;
   message: string;
   pre_rollback_backup: string | null;
-}
-
-export interface OrbDockPayload {
-  dock_edge: string | null;
-  peeked: boolean;
 }
 
 export interface UpdateInfo {

@@ -15,15 +15,16 @@ import type { BackupDiffPreview, BackupItem, EnvLevel } from "../types";
 interface BackupDrawerProps {
   open: boolean;
   busy: boolean;
+  escapeDisabled?: boolean;
   onClose: () => void;
   onRequestRollback: (item: BackupItem) => void;
 }
 
 const LEVEL_BADGE: Record<EnvLevel, string> = {
-  dev: "bg-[#B6FF3B]/15 text-[#B6FF3B] border-[#B6FF3B]/35",
-  prod: "bg-[#FF4D4D]/15 text-[#FF8A80] border-[#FF4D4D]/40",
-  unknown: "bg-[#FFB74D]/15 text-[#FFB74D] border-[#FFB74D]/35",
-  error: "bg-white/10 text-white/55 border-white/15",
+  dev: "bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-400/35",
+  prod: "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-400/40",
+  unknown: "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-400/35",
+  error: "bg-slate-100 text-slate-600 border-slate-300 dark:bg-white/10 dark:text-white/55 dark:border-white/15",
 };
 
 function formatBytes(bytes: number): string {
@@ -34,6 +35,7 @@ function formatBytes(bytes: number): string {
 export function BackupDrawer({
   open,
   busy,
+  escapeDisabled = false,
   onClose,
   onRequestRollback,
 }: BackupDrawerProps) {
@@ -64,13 +66,13 @@ export function BackupDrawer({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || escapeDisabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  }, [open, escapeDisabled, onClose]);
 
   const togglePreview = async (filename: string) => {
     if (expandedFile === filename) {
@@ -94,21 +96,21 @@ export function BackupDrawer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#121417]/95 backdrop-blur-md flex flex-col">
+    <div className="fixed inset-0 z-40 bg-canvas/98 backdrop-blur-md flex flex-col text-ink">
       {/* Header (draggable) */}
       <div
         data-tauri-drag-region
-        className="h-11 shrink-0 px-4 border-b border-white/[0.08] flex items-center justify-between select-none"
+        className="h-11 shrink-0 px-4 border-b border-hairline bg-surface/90 dark:bg-canvas/90 flex items-center justify-between select-none"
       >
         <div
           data-tauri-drag-region
           className="flex items-center gap-2 pointer-events-none"
         >
-          <History className="w-4 h-4 text-[#B6FF3B]" />
-          <span className="text-[13px] font-semibold text-white">
+          <History className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <span className="text-[13px] font-semibold text-ink">
             自动备份与一键回滚
           </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55">
+          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-muted tabular-nums">
             保留最近 20 份
           </span>
         </div>
@@ -118,7 +120,7 @@ export function BackupDrawer({
             type="button"
             onClick={() => void api.openFolder("backups")}
             title="在资源管理器中打开备份目录"
-            className="h-7 px-2 rounded-lg text-[11px] text-white/65 hover:text-white hover:bg-white/[0.08] flex items-center gap-1 transition-colors cursor-pointer"
+            className="pressable h-7 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink hover:bg-hover flex items-center gap-1 cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>目录</span>
@@ -127,14 +129,14 @@ export function BackupDrawer({
             type="button"
             onClick={() => void loadList()}
             title="刷新列表"
-            className="h-7 w-7 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer"
+            className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="h-7 w-7 rounded-lg text-white/60 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer"
+            className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -142,21 +144,21 @@ export function BackupDrawer({
       </div>
 
       {/* Info strip */}
-      <div className="px-4 py-2 text-[11px] text-white/50 bg-white/[0.02] border-b border-white/[0.05]">
-        每次切换或回滚前均自动备份当前 <code className="font-mono-code text-white/75">.env</code>；回滚到生产备份同样需要切换密码验证。
+      <div className="px-4 py-2 text-[11px] text-ink-muted bg-recessed/70 border-b border-hairline">
+        每次切换或回滚前均自动备份当前 <code className="font-mono-code text-ink">.env</code>；回滚到生产备份同样需要切换密码验证。
       </div>
 
       {/* List */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {loading && items.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-[12px] text-white/45">
+          <div className="h-full flex items-center justify-center text-[12px] text-ink-muted">
             正在读取备份列表…
           </div>
         ) : items.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center gap-2 text-white/40">
+          <div className="h-full flex flex-col items-center justify-center gap-2 text-ink-muted">
             <History className="w-7 h-7 opacity-40" />
             <p className="text-[12px]">暂无备份记录</p>
-            <p className="text-[11px] text-white/30">
+            <p className="text-[11px] text-ink-subtle">
               执行环境切换时会自动生成历史快照
             </p>
           </div>
@@ -169,7 +171,7 @@ export function BackupDrawer({
             return (
               <div
                 key={item.filename}
-                className="rounded-xl bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.14] transition-colors overflow-hidden"
+                className="rounded-xl bg-surface border border-transparent hover:border-hairline-strong shadow-card dark:border-hairline dark:hover:border-hairline-strong transition-colors duration-150 overflow-hidden"
               >
                 <div className="p-2.5 flex items-center justify-between gap-2">
                   <button
@@ -178,27 +180,27 @@ export function BackupDrawer({
                     className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
                   >
                     {expanded ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-white/45 shrink-0" />
+                      <ChevronDown className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-white/45 shrink-0" />
+                      <ChevronRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded border font-medium shrink-0 ${LEVEL_BADGE[item.level]}`}
+                          className={`text-[10px] px-1.5 py-0.5 rounded-md border font-medium shrink-0 ${LEVEL_BADGE[item.level]}`}
                         >
                           {item.badge}
                         </span>
-                        <span className="font-mono-code text-[12px] text-white/90 truncate">
+                        <span className="font-mono-code text-[12px] text-ink truncate">
                           {item.db_value}
                         </span>
                         {item.is_current_same && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-white/65 shrink-0">
+                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-secondary shrink-0">
                             与当前一致
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-white/45">
+                      <div className="mt-1 flex items-center gap-2 text-[10px] text-ink-muted tabular-nums">
                         <span>{item.created_at}</span>
                         <span>·</span>
                         <span>{formatBytes(item.size_bytes)}</span>
@@ -210,10 +212,10 @@ export function BackupDrawer({
                     type="button"
                     disabled={busy || item.is_current_same}
                     onClick={() => onRequestRollback(item)}
-                    className={`h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                    className={`pressable h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                       isProd
-                        ? "bg-[#FF4D4D]/15 hover:bg-[#FF4D4D]/25 text-[#FF8A80] border border-[#FF4D4D]/35"
-                        : "bg-white/[0.08] hover:bg-white/[0.15] text-white/85"
+                        ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:text-rose-300 dark:border-rose-400/35"
+                        : "bg-recessed hover:bg-hover text-ink-secondary hover:text-ink border border-hairline"
                     }`}
                   >
                     {isProd ? (
@@ -226,50 +228,52 @@ export function BackupDrawer({
                 </div>
 
                 {expanded && (
-                  <div className="px-3 pb-2.5 pt-2 border-t border-white/[0.06] bg-black/25 text-[11px] space-y-1.5">
+                  <div className="px-3 pb-2.5 pt-2 border-t border-hairline bg-recessed text-[11px] space-y-1.5">
                     {diffLoading === item.filename ? (
-                      <div className="text-white/45">正在分析变更摘要…</div>
+                      <div className="text-ink-muted">正在分析变更摘要…</div>
                     ) : diff ? (
                       diff.is_identical ? (
-                        <div className="text-white/55">
+                        <div className="text-ink-muted">
                           该备份与当前 .env 内容完全一致。
                         </div>
                       ) : (
                         <>
-                          <div className="text-white/65">
+                          <div className="text-ink-secondary">
                             数据库：
-                            <span className="font-mono-code text-white/80">
+                            <span className="font-mono-code text-ink">
                               {diff.current_db}
                             </span>{" "}
                             →{" "}
                             <span
                               className={`font-mono-code font-semibold ${
-                                isProd ? "text-[#FF8A80]" : "text-[#B6FF3B]"
+                                isProd
+                                  ? "text-rose-600 dark:text-rose-300"
+                                  : "text-emerald-700 dark:text-emerald-300"
                               }`}
                             >
                               {diff.backup_db}
                             </span>
                           </div>
                           {diff.changed_keys.length > 0 && (
-                            <div className="text-white/55">
+                            <div className="text-ink-muted">
                               变更键：
-                              <span className="font-mono-code text-amber-300/90">
+                              <span className="font-mono-code text-amber-700 dark:text-amber-300/90">
                                 {diff.changed_keys.join(", ")}
                               </span>
                             </div>
                           )}
                           {diff.added_keys.length > 0 && (
-                            <div className="text-white/55">
+                            <div className="text-ink-muted">
                               恢复后新增键：
-                              <span className="font-mono-code text-emerald-300/90">
+                              <span className="font-mono-code text-emerald-700 dark:text-emerald-300/90">
                                 {diff.added_keys.join(", ")}
                               </span>
                             </div>
                           )}
                           {diff.removed_keys.length > 0 && (
-                            <div className="text-white/55">
+                            <div className="text-ink-muted">
                               恢复后移除键：
-                              <span className="font-mono-code text-rose-300/90">
+                              <span className="font-mono-code text-rose-600 dark:text-rose-300/90">
                                 {diff.removed_keys.join(", ")}
                               </span>
                             </div>
@@ -277,16 +281,16 @@ export function BackupDrawer({
                           {diff.changed_keys.length === 0 &&
                             diff.added_keys.length === 0 &&
                             diff.removed_keys.length === 0 && (
-                              <div className="text-white/45">
+                              <div className="text-ink-muted">
                                 仅注释、空行或换行格式存在差异。
                               </div>
                             )}
                         </>
                       )
                     ) : (
-                      <div className="text-white/45">暂无差异详情</div>
+                      <div className="text-ink-muted">暂无差异详情</div>
                     )}
-                    <div className="text-[10px] font-mono-code text-white/30 truncate">
+                    <div className="text-[10px] font-mono-code text-ink-subtle truncate">
                       文件：{item.filename}
                     </div>
                   </div>

@@ -1,12 +1,12 @@
 import {
   ArrowUpCircle,
   History,
-  Minimize2,
   Minus,
   Pin,
   Settings,
   X,
 } from "lucide-react";
+import { OwlBadge } from "./OwlBadge";
 import type { EnvLevel } from "../types";
 
 interface TitleBarProps {
@@ -21,18 +21,10 @@ interface TitleBarProps {
   onOpenUpdate: () => void;
   onToggleTopmost: () => void;
   onOpenBackups: () => void;
-  onCollapse: () => void;
   onOpenSettings: () => void;
-  onMinimize: () => void;
+  onHideToTaskbar: () => void;
   onClose: () => void;
 }
-
-const DOT_COLORS: Record<EnvLevel, string> = {
-  dev: "bg-[#B6FF3B] shadow-[0_0_8px_#B6FF3B]",
-  prod: "bg-[#FF4D4D] shadow-[0_0_8px_#FF4D4D] animate-pulse",
-  unknown: "bg-[#FFB74D] shadow-[0_0_8px_#FFB74D]",
-  error: "bg-[#90A4AE]",
-};
 
 export function TitleBar({
   level,
@@ -46,27 +38,26 @@ export function TitleBar({
   onOpenUpdate,
   onToggleTopmost,
   onOpenBackups,
-  onCollapse,
   onOpenSettings,
-  onMinimize,
+  onHideToTaskbar,
   onClose,
 }: TitleBarProps) {
   return (
     <header
       data-tauri-drag-region
-      className="h-9 shrink-0 flex items-center justify-between px-3 border-b border-white/[0.06] bg-black/25 select-none"
+      className="h-9 shrink-0 flex items-center justify-between px-3 border-b border-hairline bg-surface/90 dark:bg-canvas/90 select-none"
     >
-      {/* Left: Brand & Project pill (draggable) */}
+      {/* Left: Sentinel Owl Brand & Project pill (draggable) */}
       <div
         data-tauri-drag-region
         className="flex items-center gap-2 min-w-0 pointer-events-none"
       >
-        <span className={`w-2 h-2 rounded-full shrink-0 ${DOT_COLORS[level]}`} />
-        <span className="text-[12px] font-semibold tracking-wide text-white/90">
+        <OwlBadge level={level} size={18} />
+        <span className="text-[12px] font-semibold tracking-tight text-ink">
           EnvGuard
         </span>
-        {initialized && (
-          <span className="text-[11px] text-white/50 truncate max-w-[160px] px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.06]">
+        {initialized && projectName && (
+          <span className="text-[10.5px] text-ink-secondary truncate max-w-[165px] px-1.5 py-0.5 rounded-md bg-subtle border border-hairline">
             {projectName}
           </span>
         )}
@@ -80,7 +71,7 @@ export function TitleBar({
             onClick={onOpenUpdate}
             disabled={busy}
             title={`发现新版本 v${updateVersion}，点击查看更新`}
-            className="h-6 px-1.5 mr-0.5 rounded-md bg-sky-500/20 hover:bg-sky-500/30 disabled:opacity-45 border border-sky-400/45 text-sky-200 flex items-center gap-1 text-[10.5px] font-medium transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+            className="pressable h-6 px-1.5 mr-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/18 dark:bg-sky-500/18 dark:hover:bg-sky-500/28 disabled:opacity-45 border border-sky-500/30 dark:border-sky-400/35 text-sky-700 dark:text-sky-200 flex items-center gap-1 text-[10.5px] font-medium tabular-nums cursor-pointer shrink-0 whitespace-nowrap"
           >
             <ArrowUpCircle className="w-3 h-3 shrink-0" />
             <span>v{updateVersion}</span>
@@ -92,12 +83,12 @@ export function TitleBar({
               type="button"
               onClick={onToggleTopmost}
               title={topmost ? "已置顶（点击取消）" : "窗口置顶"}
-              className={`h-6 px-1.5 rounded-md flex items-center gap-1 text-[11px] transition-colors cursor-pointer ${
+              className={`pressable h-6 px-1.5 rounded-md flex items-center gap-1 text-[10.5px] cursor-pointer ${
                 topmost
                   ? level === "prod"
-                    ? "bg-[#FF4D4D]/20 text-[#FF8A80] border border-[#FF4D4D]/40"
-                    : "bg-[#B6FF3B]/15 text-[#B6FF3B] border border-[#B6FF3B]/35"
-                  : "text-white/50 hover:text-white/90 hover:bg-white/[0.07]"
+                    ? "bg-rose-500/10 dark:bg-rose-500/18 text-rose-700 dark:text-rose-300 border border-rose-500/30 dark:border-rose-400/35"
+                    : "bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 dark:border-emerald-400/35"
+                  : "text-ink-muted hover:text-ink hover:bg-hover border border-transparent"
               }`}
             >
               <Pin className="w-3 h-3" />
@@ -109,11 +100,11 @@ export function TitleBar({
               onClick={onOpenBackups}
               disabled={busy}
               title="自动备份与一键回滚"
-              className="relative h-6 w-7 rounded-md flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] disabled:opacity-40 transition-colors cursor-pointer"
+              className="pressable relative h-6 w-7 rounded-md flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-40 cursor-pointer"
             >
               <History className="w-3.5 h-3.5" />
               {backupCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-white/15 text-[9px] leading-[14px] text-center text-white/90 font-medium">
+                <span className="absolute -top-0.5 -right-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-recessed dark:bg-elevated border border-hairline text-[9px] leading-[12px] text-center text-ink-secondary font-medium tabular-nums">
                   {backupCount > 99 ? "99" : backupCount}
                 </span>
               )}
@@ -121,33 +112,23 @@ export function TitleBar({
 
             <button
               type="button"
-              onClick={onCollapse}
-              disabled={busy}
-              title="收起为悬浮球"
-              className="h-6 w-7 rounded-md flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] disabled:opacity-40 transition-colors cursor-pointer"
-            >
-              <Minimize2 className="w-3.5 h-3.5" />
-            </button>
-
-            <button
-              type="button"
               onClick={onOpenSettings}
               disabled={busy}
               title="设置"
-              className="h-6 w-7 rounded-md flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] disabled:opacity-40 transition-colors cursor-pointer"
+              className="pressable h-6 w-7 rounded-md flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-40 cursor-pointer"
             >
               <Settings className="w-3.5 h-3.5" />
             </button>
 
-            <div className="w-px h-3.5 bg-white/10 mx-1" />
+            <div className="w-px h-3.5 bg-hairline-strong mx-1" />
           </>
         )}
 
         <button
           type="button"
-          onClick={onMinimize}
-          title="最小化到系统托盘"
-          className="h-6 w-7 rounded-md flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+          onClick={onHideToTaskbar}
+          title="收起到任务栏 / 托盘"
+          className="pressable h-6 w-7 rounded-md flex items-center justify-center text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
@@ -157,10 +138,10 @@ export function TitleBar({
           onClick={onClose}
           title={
             closeAction === "minimize"
-              ? "最小化到系统托盘（可在设置中修改）"
+              ? "收起到任务栏 / 托盘（可在设置中修改）"
               : "彻底退出 EnvGuard（可在设置中修改）"
           }
-          className="h-6 w-7 rounded-md flex items-center justify-center text-white/55 hover:text-white hover:bg-[#E53935] transition-colors cursor-pointer"
+          className="pressable h-6 w-7 rounded-md flex items-center justify-center text-ink-muted hover:text-white hover:bg-rose-600 cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>

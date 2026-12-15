@@ -10,11 +10,13 @@ import type {
   SettingsPayload,
   SwitchPreparation,
   SwitchResult,
+  TaskbarSettingsPayload,
   UpdateInfo,
 } from "./types";
 
 export const api = {
   getInitialState: () => invoke<EnvSnapshot>("get_initial_state"),
+  frontendReady: () => invoke<void>("cmd_frontend_ready"),
   detectLaravelProjects: (path: string) =>
     invoke<DetectResponse>("detect_laravel_projects", { path }),
   saveSettings: (payload: SettingsPayload) =>
@@ -53,12 +55,16 @@ export const api = {
   updateAlertSettings: (payload: AlertSettingsPayload) =>
     invoke<EnvSnapshot>("cmd_update_alert_settings", { payload }),
   toggleAlertMute: () => invoke<void>("cmd_toggle_alert_mute"),
-  collapseToOrb: () => invoke<void>("cmd_collapse_to_orb"),
-  expandFromOrb: () => invoke<void>("cmd_expand_from_orb"),
-  orbDragStart: () => invoke<void>("cmd_orb_drag_start"),
-  orbDragMove: () => invoke<void>("cmd_orb_drag_move"),
-  orbDragEnd: () => invoke<void>("cmd_orb_drag_end"),
-  orbContextMenu: () => invoke<void>("cmd_orb_context_menu"),
+  updateTaskbarSettings: (payload: TaskbarSettingsPayload) =>
+    invoke<EnvSnapshot>("cmd_update_taskbar_settings", { payload }),
+  syncWindowTheme: (dark: boolean, followSystem = false) =>
+    invoke<void>("cmd_sync_window_theme", { dark, followSystem }),
+  showDashboard: () => invoke<void>("cmd_show_dashboard"),
+  hideToTaskbar: () => invoke<void>("cmd_hide_to_taskbar"),
+  resizeFlyout: (logicalHeight: number) =>
+    invoke<void>("cmd_resize_flyout", { logicalHeight }),
+  setFlyoutBlurLock: (locked: boolean) =>
+    invoke<void>("cmd_set_flyout_blur_lock", { locked }),
   hideToTray: () => invoke<void>("cmd_hide_to_tray"),
   handleCloseButton: () => invoke<void>("cmd_handle_close_button"),
   exitApp: () => invoke<void>("cmd_exit_app"),

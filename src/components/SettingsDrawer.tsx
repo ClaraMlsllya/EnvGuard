@@ -1,18 +1,38 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   Check,
   Eye,
   EyeOff,
   FolderSearch,
+  LayoutPanelTop,
+  Monitor,
+  Moon,
   Power,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
+  Sun,
   X,
 } from "lucide-react";
 import { api } from "../api";
-import type { DetectedProject, EnvSnapshot } from "../types";
+import { normalizeThemeMode } from "../theme";
+import type {
+  DetectedProject,
+  EnvSnapshot,
+  TaskbarDensity,
+  TaskbarPosition,
+  ThemeMode,
+  WidgetMode,
+} from "../types";
+
+interface WidgetPreviewState {
+  mode: WidgetMode;
+  position: TaskbarPosition;
+  density: TaskbarDensity;
+  offset_x: number;
+}
 
 interface SettingsDrawerProps {
   open: boolean;
@@ -21,9 +41,26 @@ interface SettingsDrawerProps {
   snapshot: EnvSnapshot;
   checkingUpdate: boolean;
   onCheckUpdate: () => void;
+  onPreviewTheme?: (mode: ThemeMode | null) => void;
   onSaved: (next: EnvSnapshot) => void;
   onClose: () => void;
   onExitApp: () => void;
+}
+
+function normalizePos(pos: string | undefined): TaskbarPosition {
+  return pos === "left" ? "left" : "right";
+}
+
+function normalizeDensity(density: string | undefined): TaskbarDensity {
+  return density === "compact" ? "compact" : "standard";
+}
+
+function normalizeWidgetMode(
+  mode: string | undefined,
+  enabled: boolean | undefined
+): WidgetMode {
+  if (mode === "orb" || mode === "none" || mode === "taskbar") return mode;
+  return enabled === false ? "none" : "taskbar";
 }
 
 export function SettingsDrawer({
@@ -33,6 +70,7 @@ export function SettingsDrawer({
   snapshot,
   checkingUpdate,
   onCheckUpdate,
+  onPreviewTheme,
   onSaved,
   onClose,
   onExitApp,
@@ -46,12 +84,24 @@ export function SettingsDrawer({
   const [showPwd, setShowPwd] = useState(false);
   const [closeAction, setCloseAction] = useState<"exit" | "minimize">("exit");
   const [topmost, setTopmost] = useState(true);
-  const [autoCollapse, setAutoCollapse] = useState(true);
+  const [autoHideAfterSwitch, setAutoHideAfterSwitch] = useState(false);
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(true);
   const [autostart, setAutostart] = useState(false);
   const [globalShortcut, setGlobalShortcut] = useState("Alt+Shift+E");
   const [pollMs, setPollMs] = useState(500);
   const [phpBin, setPhpBin] = useState("php");
+
+  // Appearance theme mode ("system" | "light" | "dark")
+  const [themeMode, setThemeMode] = useState<ThemeMode>("system");
+
+  // Resident native widget settings ("orb" | "taskbar" | "none")
+  const [widgetMode, setWidgetMode] = useState<WidgetMode>("taskbar");
+  const [taskbarPosition, setTaskbarPosition] =
+    useState<TaskbarPosition>("right");
+  const [taskbarDensity, setTaskbarDensity] =
+    useState<TaskbarDensity>("standard");
+  const [taskbarOffsetX, setTaskbarOffsetX] = useState(0);
+  const [offsetBound, setOffsetBound] = useState(300);
 
   const [candidates, setCandidates] = useState<DetectedProject[]>([]);
   const [detectMsg, setDetectMsg] = useState("");
@@ -59,7 +109,107 @@ export function SettingsDrawer({
   const [errorText, setErrorText] = useState("");
   const [saving, setSaving] = useState(false);
   const wasOpenRef = useRef(false);
+  const mountedRef = useRef(true);
+  const firstRunRef = useRef(firstRun);
+  firstRunRef.current = firstRun;
+  const savingRef = useRef(false);
   const detectSeqRef = useRef(0);
+  const taskbarPreviewDirtyRef = useRef(false);
+  const taskbarThrottleRef = useRef<number | null>(null);
+  const throttledTaskbarRef = useRef<WidgetPreviewState | null>(null);
+  const queuedTaskbarRef = useRef<WidgetPreviewState | null>(null);
+  const taskbarQueueInFlightRef = useRef<Promise<void> | null>(null);
+
+  const initialTaskbarRef = useRef<WidgetPreviewState>({
+    mode: "taskbar",
+    position: "right",
+    density: "standard",
+    offset_x: 0,
+  });
+
+  const clearTaskbarTimer = useCallback(() => {
+    if (taskbarThrottleRef.current !== null) {
+      window.clearTimeout(taskbarThrottleRef.current);
+      taskbarThrottleRef.current = null;
+    }
+    throttledTaskbarRef.current = null;
+  }, []);
+
+  const drainTaskbarQueue = useCallback(() => {
+    if (taskbarQueueInFlightRef.current) return;
+    const runner = (async () => {
+      try {
+        while (queuedTaskbarRef.current) {
+          const nextPayload = queuedTaskbarRef.current;
+          queuedTaskbarRef.current = null;
+          try {
+            await api.updateTaskbarSettings({
+              mode: nextPayload.mode,
+              enabled: nextPayload.mode === "taskbar",
+              position: nextPayload.position,
+              density: nextPayload.density,
+              offset_x: nextPayload.offset_x,
+              persist: false,
+            });
+          } catch {
+            // Non-fatal live preview / rollback error; surfaced if save fails
+          }
+        }
+      } finally {
+        taskbarQueueInFlightRef.current = null;
+        if (queuedTaskbarRef.current) {
+          drainTaskbarQueue();
+        }
+      }
+    })();
+    taskbarQueueInFlightRef.current = runner;
+  }, []);
+
+  const enqueueTaskbarPreview = useCallback(
+    (payload: WidgetPreviewState) => {
+      queuedTaskbarRef.current = payload;
+      drainTaskbarQueue();
+    },
+    [drainTaskbarQueue]
+  );
+
+  const revertTaskbarPreviewIfDirty = useCallback(() => {
+    clearTaskbarTimer();
+    if (!firstRunRef.current && !savingRef.current && taskbarPreviewDirtyRef.current) {
+      taskbarPreviewDirtyRef.current = false;
+      enqueueTaskbarPreview({ ...initialTaskbarRef.current });
+    }
+  }, [clearTaskbarTimer, enqueueTaskbarPreview]);
+
+  const previewTaskbar = useCallback(
+    (next: WidgetPreviewState, immediate = false) => {
+      if (firstRunRef.current || savingRef.current) return;
+      taskbarPreviewDirtyRef.current = true;
+      if (immediate) {
+        clearTaskbarTimer();
+        enqueueTaskbarPreview(next);
+        return;
+      }
+      throttledTaskbarRef.current = next;
+      if (taskbarThrottleRef.current === null) {
+        taskbarThrottleRef.current = window.setTimeout(() => {
+          taskbarThrottleRef.current = null;
+          const payload = throttledTaskbarRef.current;
+          throttledTaskbarRef.current = null;
+          if (payload) {
+            enqueueTaskbarPreview(payload);
+          }
+        }, 60);
+      }
+    },
+    [clearTaskbarTimer, enqueueTaskbarPreview]
+  );
+
+  const handleCancel = useCallback(() => {
+    revertTaskbarPreviewIfDirty();
+    onPreviewTheme?.(null);
+    onClose();
+  }, [revertTaskbarPreviewIfDirty, onPreviewTheme, onClose]);
 
   useEffect(() => {
     const justOpened = open && !wasOpenRef.current;
@@ -67,10 +217,14 @@ export function SettingsDrawer({
     wasOpenRef.current = open;
     if (justClosed) {
       detectSeqRef.current += 1;
+      revertTaskbarPreviewIfDirty();
+      onPreviewTheme?.(null);
       return;
     }
     if (justOpened) {
       detectSeqRef.current += 1;
+      taskbarPreviewDirtyRef.current = false;
+      setThemeMode(normalizeThemeMode(snapshot.theme_mode));
       setProjectPath(snapshot.project_path || "");
       setDevDb(snapshot.dev_db || "app_dev");
       setProdDb(snapshot.prod_db || "app_prod");
@@ -78,14 +232,39 @@ export function SettingsDrawer({
       setPassword("");
       setPasswordConfirm("");
       setShowPwd(false);
-      setCloseAction(snapshot.close_action === "minimize" ? "minimize" : "exit");
+      setCloseAction(
+        snapshot.close_action === "minimize" ? "minimize" : "exit"
+      );
       setTopmost(snapshot.topmost);
-      setAutoCollapse(snapshot.auto_collapse_after_switch);
+      setAutoHideAfterSwitch(snapshot.auto_hide_after_switch ?? false);
       setAutoCheckUpdates(snapshot.auto_check_updates ?? true);
       setAutostart(snapshot.autostart);
       setGlobalShortcut(snapshot.global_shortcut ?? "Alt+Shift+E");
       setPollMs(snapshot.poll_ms || 500);
       setPhpBin(snapshot.php_bin || "php");
+
+      const initMode = normalizeWidgetMode(
+        snapshot.widget_mode,
+        snapshot.taskbar_enabled
+      );
+      const initPos = normalizePos(snapshot.taskbar_position);
+      const initDensity = normalizeDensity(snapshot.taskbar_density);
+      const initOffset = Math.max(
+        -600,
+        Math.min(600, Math.round(snapshot.taskbar_offset_x ?? 0))
+      );
+      initialTaskbarRef.current = {
+        mode: initMode,
+        position: initPos,
+        density: initDensity,
+        offset_x: initOffset,
+      };
+      setWidgetMode(initMode);
+      setTaskbarPosition(initPos);
+      setTaskbarDensity(initDensity);
+      setTaskbarOffsetX(initOffset);
+      setOffsetBound(Math.max(300, Math.abs(initOffset)));
+
       setErrorText(snapshot.config_error || "");
       setCandidates([]);
       setDetectMsg("");
@@ -94,16 +273,24 @@ export function SettingsDrawer({
         void runDetect(snapshot.project_path, true);
       }
     }
-  }, [open, snapshot]);
+  }, [open, snapshot, revertTaskbarPreviewIfDirty, onPreviewTheme]);
 
   useEffect(() => {
     if (!open || firstRun || escapeDisabled) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !saving) onClose();
+      if (e.key === "Escape" && !saving) handleCancel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, firstRun, escapeDisabled, saving, onClose]);
+  }, [open, firstRun, escapeDisabled, saving, handleCancel]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      revertTaskbarPreviewIfDirty();
+    };
+  }, [revertTaskbarPreviewIfDirty]);
 
   const runDetect = async (targetPath: string, silent = false) => {
     const trimmed = targetPath.trim();
@@ -117,7 +304,6 @@ export function SettingsDrawer({
     }
     try {
       const res = await api.detectLaravelProjects(trimmed);
-      // Discard stale responses if user edited path, picked a candidate, or closed drawer (N01)
       if (seq !== detectSeqRef.current) return;
       setDetectOk(res.ok);
       setDetectMsg(res.message);
@@ -154,9 +340,18 @@ export function SettingsDrawer({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
+    savingRef.current = true;
+    clearTaskbarTimer();
+    queuedTaskbarRef.current = null;
     setErrorText("");
     setSaving(true);
     try {
+      // Wait for any in-flight live preview request to finish before saving so
+      // an older preview can never acquire backend config_io_lock after saveSettings.
+      if (taskbarQueueInFlightRef.current) {
+        await taskbarQueueInFlightRef.current;
+      }
       const updated = await api.saveSettings({
         project_path: projectPath.trim(),
         dev_db: devDb.trim(),
@@ -168,43 +363,58 @@ export function SettingsDrawer({
         topmost,
         poll_ms: Math.max(100, Math.min(5000, Number(pollMs) || 500)),
         php_bin: phpBin.trim() || "php",
-        auto_collapse_after_switch: autoCollapse,
+        auto_hide_after_switch: autoHideAfterSwitch,
         auto_check_updates: autoCheckUpdates,
         autostart,
         global_shortcut: globalShortcut.trim(),
+        theme_mode: themeMode,
+        widget_mode: widgetMode,
+        taskbar_enabled: widgetMode === "taskbar",
+        taskbar_position: taskbarPosition,
+        taskbar_density: taskbarDensity,
+        taskbar_offset_x: Math.max(-600, Math.min(600, taskbarOffsetX)),
       });
+      taskbarPreviewDirtyRef.current = false;
       onSaved(updated);
     } catch (err) {
-      setErrorText(String(err));
+      savingRef.current = false;
+      if (!mountedRef.current || !wasOpenRef.current) {
+        revertTaskbarPreviewIfDirty();
+      } else {
+        setErrorText(String(err));
+      }
     } finally {
-      setSaving(false);
+      savingRef.current = false;
+      if (mountedRef.current) {
+        setSaving(false);
+      }
     }
   };
 
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#121417]/97 backdrop-blur-md flex flex-col">
+    <div className="fixed inset-0 z-40 bg-canvas/98 backdrop-blur-md flex flex-col text-ink">
       {/* Header (draggable) */}
       <div
         data-tauri-drag-region
-        className="h-11 shrink-0 px-4 border-b border-white/[0.08] flex items-center justify-between select-none"
+        className="h-11 shrink-0 px-4 border-b border-hairline bg-surface/90 dark:bg-canvas/90 flex items-center justify-between select-none"
       >
         <div
           data-tauri-drag-region
           className="flex items-center gap-2 pointer-events-none"
         >
-          <Settings className="w-4 h-4 text-[#B6FF3B]" />
-          <span className="text-[13px] font-semibold text-white">
+          <Settings className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <span className="text-[13px] font-semibold text-ink">
             {firstRun ? "欢迎使用 EnvGuard · 首次配置" : "EnvGuard 设置"}
           </span>
         </div>
         {!firstRun && (
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCancel}
             disabled={saving}
-            className="h-7 w-7 rounded-lg text-white/55 hover:text-white hover:bg-white/[0.08] flex items-center justify-center transition-colors cursor-pointer"
+            className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -217,329 +427,602 @@ export function SettingsDrawer({
         className="flex-1 flex flex-col min-h-0 text-[12px]"
       >
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-        {/* Section 1: Laravel Path */}
-        <section className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-2.5">
-          <div className="text-[11px] font-medium text-white/60">
-            Laravel 项目目录（支持本地与 WSL UNC 路径）
-          </div>
-          <div className="flex gap-1.5">
-            <input
-              type="text"
-              value={projectPath}
-              onChange={(e) => {
-                detectSeqRef.current += 1;
-                setProjectPath(e.target.value);
-              }}
-              placeholder="例如 \\wsl.localhost\Ubuntu-22.04\home\..."
-              className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 focus:border-[#B6FF3B]/60 focus:outline-none font-mono-code text-[11px] text-white placeholder:text-white/30"
-            />
-            <button
-              type="button"
-              onClick={() => void handleBrowse()}
-              className="h-8 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-white/85 flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
-            >
-              <FolderSearch className="w-3.5 h-3.5" />
-              <span>浏览</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void runDetect(projectPath)}
-              className="h-8 px-2.5 rounded-lg bg-[#B6FF3B]/15 hover:bg-[#B6FF3B]/25 text-[#B6FF3B] border border-[#B6FF3B]/30 flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span>检测</span>
-            </button>
-          </div>
-
-          {detectMsg && (
-            <div
-              className={`text-[11px] ${
-                detectOk ? "text-emerald-300/90" : "text-amber-300/90"
-              }`}
-            >
-              {detectMsg}
+          {/* Section 1: Laravel Path */}
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2.5">
+            <div className="text-[11px] font-medium text-ink-secondary">
+              Laravel 项目目录（支持本地与 WSL UNC 路径）
             </div>
-          )}
+            <div className="flex gap-1.5">
+              <input
+                type="text"
+                value={projectPath}
+                onChange={(e) => {
+                  detectSeqRef.current += 1;
+                  setProjectPath(e.target.value);
+                }}
+                placeholder="例如 \\wsl.localhost\Ubuntu-22.04\home\..."
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[11px] text-ink placeholder:text-ink-subtle"
+              />
+              <button
+                type="button"
+                onClick={() => void handleBrowse()}
+                className="pressable h-8 px-2.5 rounded-lg bg-recessed hover:bg-hover border border-hairline text-ink-secondary hover:text-ink flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <FolderSearch className="w-3.5 h-3.5" />
+                <span>浏览</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void runDetect(projectPath)}
+                className="pressable h-8 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 dark:text-emerald-300 dark:border-emerald-400/35 flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>检测</span>
+              </button>
+            </div>
 
-          {candidates.length > 0 && (
-            <div className="space-y-1.5 pt-0.5">
-              {candidates.map((cand) => {
-                const selected = cand.path === projectPath;
+            {detectMsg && (
+              <div
+                className={`text-[11px] ${
+                  detectOk
+                    ? "text-emerald-700 dark:text-emerald-300/90"
+                    : "text-amber-700 dark:text-amber-300/90"
+                }`}
+              >
+                {detectMsg}
+              </div>
+            )}
+
+            {candidates.length > 0 && (
+              <div className="space-y-1.5 pt-0.5">
+                {candidates.map((cand) => {
+                  const selected = cand.path === projectPath;
+                  return (
+                    <button
+                      key={cand.path}
+                      type="button"
+                      onClick={() => {
+                        detectSeqRef.current += 1;
+                        setProjectPath(cand.path);
+                      }}
+                      className={`pressable w-full text-left px-2.5 py-2 rounded-lg border cursor-pointer ${
+                        selected
+                          ? "bg-emerald-50 border-emerald-400/70 dark:bg-emerald-500/12 dark:border-emerald-400/45"
+                          : "bg-recessed border-hairline hover:border-hairline-strong"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {selected && (
+                            <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          )}
+                          <span className="font-medium text-ink truncate">
+                            {cand.name}
+                          </span>
+                          {cand.is_wsl && (
+                            <span className="text-[9px] px-1 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-400/30">
+                              WSL
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono-code text-[11px] text-ink-secondary truncate max-w-[160px]">
+                          DB: {cand.current_db}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Section 2: DB Names */}
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300/90">
+                开发库名 (DB_DATABASE)
+              </label>
+              <input
+                type="text"
+                value={devDb}
+                onChange={(e) => setDevDb(e.target.value)}
+                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[11px] text-ink"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
+                生产库名 (DB_DATABASE)
+              </label>
+              <input
+                type="text"
+                value={prodDb}
+                onChange={(e) => setProdDb(e.target.value)}
+                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400/60 focus:outline-none font-mono-code text-[11px] text-ink"
+              />
+            </div>
+          </section>
+
+          {/* Section 3: Switch Password */}
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-ink-secondary">
+                {snapshot.has_password
+                  ? "生产切换密码（已设置，留空保持不变）"
+                  : "生产切换密码（首次必填，至少 4 位）"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPwd((v) => !v)}
+                className="text-[11px] text-ink-muted hover:text-ink flex items-center gap-1 cursor-pointer"
+              >
+                {showPwd ? (
+                  <EyeOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Eye className="w-3.5 h-3.5" />
+                )}
+                <span>{showPwd ? "隐藏" : "显示"}</span>
+              </button>
+            </div>
+            {snapshot.has_password && (
+              <input
+                type={showPwd ? "text" : "password"}
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="当前切换密码（修改密码时必填）"
+                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[12px] text-ink placeholder:text-ink-subtle"
+              />
+            )}
+            <div className="grid grid-cols-2 gap-2.5">
+              <input
+                type={showPwd ? "text" : "password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={
+                  snapshot.has_password ? "输入新密码（可选）" : "输入密码"
+                }
+                className="h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[12px] text-ink placeholder:text-ink-subtle"
+              />
+              <input
+                type={showPwd ? "text" : "password"}
+                value={passwordConfirm}
+                onChange={(e) => setPasswordConfirm(e.target.value)}
+                placeholder="再次确认密码"
+                className="h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[12px] text-ink placeholder:text-ink-subtle"
+              />
+            </div>
+          </section>
+
+          {/* Section 3.5: Appearance Theme */}
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold text-ink">
+                界面外观主题
+              </span>
+              <span className="text-[10px] text-ink-muted">
+                默认跟随 Windows 浅/深主题
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-recessed border border-hairline">
+              {(
+                [
+                  { id: "system", label: "跟随系统", Icon: Monitor },
+                  { id: "light", label: "瓷白浅色", Icon: Sun },
+                  { id: "dark", label: "曜石暗色", Icon: Moon },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = themeMode === id;
                 return (
                   <button
-                    key={cand.path}
+                    key={id}
                     type="button"
                     onClick={() => {
-                      detectSeqRef.current += 1;
-                      setProjectPath(cand.path);
+                      setThemeMode(id);
+                      onPreviewTheme?.(id);
                     }}
-                    className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors cursor-pointer ${
-                      selected
-                        ? "bg-[#B6FF3B]/10 border-[#B6FF3B]/45"
-                        : "bg-black/25 border-white/[0.06] hover:border-white/20"
+                    className={`pressable h-8 rounded-lg px-2 flex items-center justify-center gap-1.5 text-[11px] font-medium cursor-pointer border ${
+                      active
+                        ? "bg-surface text-emerald-700 border-emerald-500/40 shadow-control font-semibold dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:text-emerald-200"
+                        : "bg-transparent border-transparent text-ink-secondary hover:bg-surface/65 hover:text-ink dark:hover:bg-hover"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {selected && (
-                          <Check className="w-3.5 h-3.5 text-[#B6FF3B] shrink-0" />
-                        )}
-                        <span className="font-medium text-white truncate">
-                          {cand.name}
-                        </span>
-                        {cand.is_wsl && (
-                          <span className="text-[9px] px-1 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30">
-                            WSL
-                          </span>
-                        )}
-                      </div>
-                      <span className="font-mono-code text-[11px] text-white/75 truncate max-w-[160px]">
-                        DB: {cand.current_db}
-                      </span>
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Section 4: Native Resident Widget */}
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <LayoutPanelTop className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="text-[11.5px] font-semibold text-ink">
+                  常驻状态组件
+                </span>
+                <span className="text-[9.5px] px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/12 dark:text-emerald-300 dark:border-emerald-400/25">
+                  原生 Win32 · 零额外内存
+                </span>
+              </div>
+            </div>
+
+            {/* 3-Way Resident Mode Selector */}
+            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-recessed border border-hairline">
+              {(
+                [
+                  {
+                    id: "orb",
+                    title: "桌面小球",
+                    desc: "自由拖拽，不占任务栏",
+                  },
+                  {
+                    id: "taskbar",
+                    title: "任务栏胶囊",
+                    desc: "嵌入任务栏常驻显示",
+                  },
+                  {
+                    id: "none",
+                    title: "仅系统托盘",
+                    desc: "单击托盘弹快捷面板",
+                  },
+                ] as const
+              ).map((opt) => {
+                const active = widgetMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setWidgetMode(opt.id);
+                      previewTaskbar(
+                        {
+                          mode: opt.id,
+                          position: taskbarPosition,
+                          density: taskbarDensity,
+                          offset_x: taskbarOffsetX,
+                        },
+                        true
+                      );
+                    }}
+                    className={`pressable rounded-lg px-2 py-2 text-left cursor-pointer border ${
+                      active
+                        ? "bg-surface border-emerald-500/40 text-emerald-700 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:text-emerald-200"
+                        : "bg-transparent border-transparent text-ink-secondary hover:bg-surface/65 hover:text-ink dark:hover:bg-hover"
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold leading-tight">
+                      {opt.title}
+                    </div>
+                    <div className="text-[9.5px] text-ink-muted mt-0.5 leading-tight">
+                      {opt.desc}
                     </div>
                   </button>
                 );
               })}
             </div>
-          )}
-        </section>
 
-        {/* Section 2: DB Names */}
-        <section className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 grid grid-cols-2 gap-2.5">
-          <div className="space-y-1">
-            <label className="text-[11px] text-[#B6FF3B]/90">
-              开发库名 (DB_DATABASE)
-            </label>
-            <input
-              type="text"
-              value={devDb}
-              onChange={(e) => setDevDb(e.target.value)}
-              className="w-full h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 focus:border-[#B6FF3B]/60 focus:outline-none font-mono-code text-[11px] text-white"
-            />
-          </div>
-          <div className="space-y-1">
-            <label className="text-[11px] text-[#FF8A80]">
-              生产库名 (DB_DATABASE)
-            </label>
-            <input
-              type="text"
-              value={prodDb}
-              onChange={(e) => setProdDb(e.target.value)}
-              className="w-full h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 focus:border-[#FF5252]/60 focus:outline-none font-mono-code text-[11px] text-white"
-            />
-          </div>
-        </section>
+            {widgetMode === "orb" && (
+              <div className="text-[10.5px] text-ink-muted leading-snug pt-0.5">
+                桌面小球采用原生 Win32 分层绘制（0 额外 WebView2 进程）。支持自由拖拽并自动记忆位置；单击弹出快捷切换面板，双击打开完整主窗口，右键可快捷操作。
+              </div>
+            )}
 
-        {/* Section 3: Switch Password */}
-        <section className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] text-white/70">
-              {snapshot.has_password
-                ? "生产切换密码（已设置，留空保持不变）"
-                : "生产切换密码（首次必填，至少 4 位）"}
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowPwd((v) => !v)}
-              className="text-[11px] text-white/45 hover:text-white/80 flex items-center gap-1 cursor-pointer"
-            >
-              {showPwd ? (
-                <EyeOff className="w-3.5 h-3.5" />
-              ) : (
-                <Eye className="w-3.5 h-3.5" />
-              )}
-              <span>{showPwd ? "隐藏" : "显示"}</span>
-            </button>
-          </div>
-          {snapshot.has_password && (
-            <input
-              type={showPwd ? "text" : "password"}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              placeholder="当前切换密码（修改密码时必填）"
-              className="w-full h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 focus:border-white/40 focus:outline-none text-[12px] text-white placeholder:text-white/30"
-            />
-          )}
-          <div className="grid grid-cols-2 gap-2.5">
-            <input
-              type={showPwd ? "text" : "password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={snapshot.has_password ? "输入新密码（可选）" : "输入密码"}
-              className="h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 focus:border-white/40 focus:outline-none text-[12px] text-white placeholder:text-white/30"
-            />
-            <input
-              type={showPwd ? "text" : "password"}
-              value={passwordConfirm}
-              onChange={(e) => setPasswordConfirm(e.target.value)}
-              placeholder="再次确认密码"
-              className="h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 focus:border-white/40 focus:outline-none text-[12px] text-white placeholder:text-white/30"
-            />
-          </div>
-        </section>
+            {widgetMode === "none" && (
+              <div className="text-[10.5px] text-ink-muted leading-snug pt-0.5">
+                已隐藏桌面与任务栏组件。任何时候单击系统托盘图标即可弹出快捷管理面板，双击打开完整主窗口。
+              </div>
+            )}
 
-        {/* Section 4: Behavior & Advanced */}
-        <section className="rounded-xl bg-white/[0.03] border border-white/[0.07] p-3 space-y-2.5">
-          <div className="grid grid-cols-2 gap-2.5">
+            {widgetMode === "taskbar" && (
+              <div className="space-y-2.5 pt-1 border-t border-hairline">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] text-ink-muted">
+                      停靠位置
+                    </label>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-recessed border border-hairline">
+                      {(
+                        [
+                          { id: "right", label: "托盘左侧" },
+                          { id: "left", label: "任务栏左侧" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setTaskbarPosition(opt.id);
+                            previewTaskbar(
+                              {
+                                mode: widgetMode,
+                                position: opt.id,
+                                density: taskbarDensity,
+                                offset_x: taskbarOffsetX,
+                              },
+                              true
+                            );
+                          }}
+                          className={`pressable h-7 rounded-md text-[10.5px] font-medium cursor-pointer ${
+                            taskbarPosition === opt.id
+                              ? "bg-surface text-emerald-700 border border-emerald-500/40 shadow-control dark:bg-emerald-500/18 dark:text-emerald-200 dark:border-emerald-400/40"
+                              : "text-ink-muted hover:text-ink border border-transparent"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-[10.5px] text-ink-muted">
+                      胶囊密度
+                    </label>
+                    <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-recessed border border-hairline">
+                      {(
+                        [
+                          { id: "standard", label: "标准" },
+                          { id: "compact", label: "极简" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setTaskbarDensity(opt.id);
+                            previewTaskbar(
+                              {
+                                mode: widgetMode,
+                                position: taskbarPosition,
+                                density: opt.id,
+                                offset_x: taskbarOffsetX,
+                              },
+                              true
+                            );
+                          }}
+                          className={`pressable h-7 rounded-md text-[10.5px] font-medium cursor-pointer ${
+                            taskbarDensity === opt.id
+                              ? "bg-surface text-emerald-700 border border-emerald-500/40 shadow-control dark:bg-emerald-500/18 dark:text-emerald-200 dark:border-emerald-400/40"
+                              : "text-ink-muted hover:text-ink border border-transparent"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Horizontal Fine-tuning Offset Slider */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10.5px] text-ink-muted">
+                    <span>水平位置微调（避让任务栏其它组件）</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono-code tabular-nums text-emerald-700 dark:text-emerald-300">
+                        {taskbarOffsetX > 0
+                          ? `+${taskbarOffsetX}px`
+                          : `${taskbarOffsetX}px`}
+                      </span>
+                      {taskbarOffsetX !== 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTaskbarOffsetX(0);
+                            previewTaskbar(
+                              {
+                                mode: widgetMode,
+                                position: taskbarPosition,
+                                density: taskbarDensity,
+                                offset_x: 0,
+                              },
+                              true
+                            );
+                          }}
+                          title="重置为默认居中偏移 (0px)"
+                          className="pressable px-1.5 py-0.5 rounded-md bg-recessed hover:bg-hover border border-hairline text-ink-secondary text-[9.5px] flex items-center gap-0.5 cursor-pointer"
+                        >
+                          <RotateCcw className="w-2.5 h-2.5" />
+                          <span>归零</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={-offsetBound}
+                    max={offsetBound}
+                    step={4}
+                    value={taskbarOffsetX}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      setTaskbarOffsetX(val);
+                      previewTaskbar(
+                        {
+                          mode: widgetMode,
+                          position: taskbarPosition,
+                          density: taskbarDensity,
+                          offset_x: val,
+                        },
+                        false
+                      );
+                    }}
+                    className="w-full accent-emerald-600 dark:accent-emerald-400 cursor-pointer h-1.5"
+                  />
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Section 5: Behavior & Advanced */}
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2.5">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[11px] text-ink-secondary">
+                  关闭按钮行为
+                </label>
+                <select
+                  value={closeAction}
+                  onChange={(e) =>
+                    setCloseAction(
+                      e.target.value === "minimize" ? "minimize" : "exit"
+                    )
+                  }
+                  className="w-full h-8 px-2 rounded-lg bg-recessed border border-hairline-strong text-[11px] text-ink focus:outline-none"
+                >
+                  <option value="exit">彻底退出</option>
+                  <option value="minimize">收起到任务栏 / 托盘</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] text-ink-secondary">
+                  WSL/轮询周期 (ms)
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  max={5000}
+                  step={50}
+                  value={pollMs}
+                  onChange={(e) => setPollMs(Number(e.target.value))}
+                  className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[11px] font-mono-code tabular-nums text-ink focus:outline-none"
+                />
+              </div>
+            </div>
+
             <div className="space-y-1">
-              <label className="text-[11px] text-white/60">关闭按钮行为</label>
-              <select
-                value={closeAction}
-                onChange={(e) =>
-                  setCloseAction(
-                    e.target.value === "minimize" ? "minimize" : "exit"
-                  )
-                }
-                className="w-full h-8 px-2 rounded-lg bg-[#1A1D22] border border-white/12 text-[11px] text-white focus:outline-none"
-              >
-                <option value="exit">彻底退出</option>
-                <option value="minimize">最小化到系统托盘</option>
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] text-white/60">
-                WSL/轮询周期 (ms)
+              <label className="text-[11px] text-ink-secondary">
+                PHP 可执行文件（WSL 路径将自动通过 wsl.exe 执行）
               </label>
-              <input
-                type="number"
-                min={100}
-                max={5000}
-                step={50}
-                value={pollMs}
-                onChange={(e) => setPollMs(Number(e.target.value))}
-                className="w-full h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 text-[11px] font-mono-code text-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-[11px] text-white/60">
-              PHP 可执行文件（WSL 路径将自动通过 wsl.exe 执行）
-            </label>
-            <input
-              type="text"
-              value={phpBin}
-              onChange={(e) => setPhpBin(e.target.value)}
-              className="w-full h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 text-[11px] font-mono-code text-white focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1.5 pt-1 border-t border-white/[0.06]">
-            <div className="flex items-center justify-between">
-              <label className="text-[11px] text-white/60">
-                全局呼出 / 收起快捷键（留空关闭）
-              </label>
-              {snapshot.shortcut_error ? (
-                <span className="text-[10px] text-amber-300 truncate max-w-[180px]" title={snapshot.shortcut_error}>
-                  未生效：{snapshot.shortcut_error}
-                </span>
-              ) : snapshot.shortcut_active && globalShortcut.trim() ? (
-                <span className="text-[10px] text-[#B6FF3B]/85">已生效</span>
-              ) : null}
-            </div>
-            <div className="flex items-center gap-1.5">
               <input
                 type="text"
-                value={globalShortcut}
-                onChange={(e) => setGlobalShortcut(e.target.value)}
-                placeholder="例如 Alt+Shift+E"
-                className="flex-1 h-8 px-2.5 rounded-lg bg-black/40 border border-white/12 text-[11px] font-mono-code text-white placeholder:text-white/30 focus:outline-none"
+                value={phpBin}
+                onChange={(e) => setPhpBin(e.target.value)}
+                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[11px] font-mono-code text-ink focus:outline-none"
               />
-              {["Alt+Shift+E", "Ctrl+Alt+E", ""].map((preset) => (
-                <button
-                  key={preset || "off"}
-                  type="button"
-                  onClick={() => setGlobalShortcut(preset)}
-                  className={`h-8 px-2 rounded-lg text-[10px] border transition-colors cursor-pointer shrink-0 ${
-                    globalShortcut.trim() === preset
-                      ? "bg-[#B6FF3B]/15 border-[#B6FF3B]/45 text-[#B6FF3B]"
-                      : "bg-white/[0.05] border-white/10 text-white/65 hover:text-white"
-                  }`}
-                >
-                  {preset || "关闭"}
-                </button>
-              ))}
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-y-2 pt-1">
-            <label className="flex items-center gap-2 text-[11px] text-white/80 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={topmost}
-                onChange={(e) => setTopmost(e.target.checked)}
-                className="accent-[#B6FF3B]"
-              />
-              <span>窗口保持置顶</span>
-            </label>
-            <label className="flex items-center gap-2 text-[11px] text-white/80 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoCollapse}
-                onChange={(e) => setAutoCollapse(e.target.checked)}
-                className="accent-[#B6FF3B]"
-              />
-              <span>切换后自动收起悬浮球</span>
-            </label>
-            <label className="flex items-center gap-2 text-[11px] text-white/80 cursor-pointer col-span-2">
-              <input
-                type="checkbox"
-                checked={autostart}
-                onChange={(e) => setAutostart(e.target.checked)}
-                className="accent-[#B6FF3B]"
-              />
-              <span>开机自动启动 EnvGuard（随 Windows 登录启动）</span>
-            </label>
-            <label className="flex items-center gap-2 text-[11px] text-white/80 cursor-pointer col-span-2">
-              <input
-                type="checkbox"
-                checked={autoCheckUpdates}
-                onChange={(e) => setAutoCheckUpdates(e.target.checked)}
-                className="accent-[#B6FF3B]"
-              />
-              <span>启动时自动检查 GitHub 新版本</span>
-            </label>
-          </div>
-
-          <div className="pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] text-white/60">
-              <span>当前版本</span>
-              <span className="font-mono-code text-white/90">
-                v{snapshot.app_version}
-              </span>
-              <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-white/55">
-                {snapshot.is_portable ? "便携版" : "安装版"}
-              </span>
+            <div className="space-y-1.5 pt-1 border-t border-hairline">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] text-ink-secondary">
+                  全局呼出 / 收起快捷键（留空关闭）
+                </label>
+                {snapshot.shortcut_error ? (
+                  <span
+                    className="text-[10px] text-amber-700 dark:text-amber-300 truncate max-w-[180px]"
+                    title={snapshot.shortcut_error}
+                  >
+                    未生效：{snapshot.shortcut_error}
+                  </span>
+                ) : snapshot.shortcut_active && globalShortcut.trim() ? (
+                  <span className="text-[10px] text-emerald-700 dark:text-emerald-300/90">
+                    已生效
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={globalShortcut}
+                  onChange={(e) => setGlobalShortcut(e.target.value)}
+                  placeholder="例如 Alt+Shift+E"
+                  className="flex-1 h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[11px] font-mono-code text-ink placeholder:text-ink-subtle focus:outline-none"
+                />
+                {["Alt+Shift+E", "Ctrl+Alt+E", ""].map((preset) => (
+                  <button
+                    key={preset || "off"}
+                    type="button"
+                    onClick={() => setGlobalShortcut(preset)}
+                    className={`pressable h-8 px-2 rounded-lg text-[10px] border cursor-pointer shrink-0 ${
+                      globalShortcut.trim() === preset
+                        ? "bg-emerald-50 border-emerald-400 text-emerald-700 font-medium dark:bg-emerald-500/18 dark:border-emerald-400/45 dark:text-emerald-300"
+                        : "bg-recessed border-hairline text-ink-secondary hover:text-ink hover:bg-hover"
+                    }`}
+                  >
+                    {preset || "关闭"}
+                  </button>
+                ))}
+              </div>
             </div>
-            <button
-              type="button"
-              disabled={checkingUpdate}
-              onClick={onCheckUpdate}
-              className="h-7 px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-45 text-[11px] text-white/85 flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
-            >
-              <RefreshCw
-                className={`w-3 h-3 ${checkingUpdate ? "animate-spin text-[#B6FF3B]" : ""}`}
-              />
-              <span>{checkingUpdate ? "检查中…" : "检查更新"}</span>
-            </button>
-          </div>
-        </section>
 
-        {errorText && (
-          <div className="rounded-lg bg-[#FF4D4D]/15 border border-[#FF4D4D]/35 px-3 py-2 text-[11px] text-[#FF8A80]">
-            {errorText}
-          </div>
-        )}
+            <div className="grid grid-cols-2 gap-y-2 pt-1">
+              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={topmost}
+                  onChange={(e) => setTopmost(e.target.checked)}
+                  className="accent-emerald-600 dark:accent-emerald-400"
+                />
+                <span>主面板保持置顶</span>
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoHideAfterSwitch}
+                  onChange={(e) => setAutoHideAfterSwitch(e.target.checked)}
+                  className="accent-emerald-600 dark:accent-emerald-400"
+                />
+                <span>切换后自动收起到任务栏</span>
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer col-span-2">
+                <input
+                  type="checkbox"
+                  checked={autostart}
+                  onChange={(e) => setAutostart(e.target.checked)}
+                  className="accent-emerald-600 dark:accent-emerald-400"
+                />
+                <span>开机自动启动 EnvGuard（随 Windows 登录启动）</span>
+              </label>
+              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer col-span-2">
+                <input
+                  type="checkbox"
+                  checked={autoCheckUpdates}
+                  onChange={(e) => setAutoCheckUpdates(e.target.checked)}
+                  className="accent-emerald-600 dark:accent-emerald-400"
+                />
+                <span>启动时自动检查 GitHub 新版本</span>
+              </label>
+            </div>
+
+            <div className="pt-2 border-t border-hairline flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+                <span>当前版本</span>
+                <span className="font-mono-code tabular-nums text-ink">
+                  v{snapshot.app_version}
+                </span>
+                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-secondary">
+                  {snapshot.is_portable ? "便携版" : "安装版"}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={onCheckUpdate}
+                className="pressable h-7 px-2.5 rounded-lg bg-recessed hover:bg-hover border border-hairline disabled:opacity-45 text-[11px] text-ink-secondary hover:text-ink flex items-center gap-1.5 cursor-pointer shrink-0"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${checkingUpdate ? "animate-spin text-emerald-600 dark:text-emerald-400" : ""}`}
+                />
+                <span>{checkingUpdate ? "检查中…" : "检查更新"}</span>
+              </button>
+            </div>
+          </section>
+
+          {errorText && (
+            <div className="rounded-lg bg-rose-50 border border-rose-300 dark:bg-rose-500/15 dark:border-rose-400/35 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-200">
+              {errorText}
+            </div>
+          )}
         </div>
 
         {/* Sticky Footer Buttons */}
-        <div className="shrink-0 px-4 py-2.5 border-t border-white/[0.08] bg-[#121417]/95 flex items-center justify-between">
+        <div className="shrink-0 px-4 py-2.5 border-t border-hairline bg-surface/95 dark:bg-canvas/95 flex items-center justify-between">
           <div>
             {!firstRun && (
               <button
                 type="button"
                 onClick={onExitApp}
-                className="h-8 px-3 rounded-lg bg-[#7F1D1D]/80 hover:bg-[#991B1B] text-[11px] text-white/95 flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="pressable h-8 px-3 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 dark:bg-rose-950/85 dark:hover:bg-rose-900 dark:border-rose-500/30 text-[11px] dark:text-rose-100 flex items-center gap-1.5 cursor-pointer"
               >
                 <Power className="w-3.5 h-3.5" />
                 <span>退出 EnvGuard</span>
@@ -550,9 +1033,9 @@ export function SettingsDrawer({
             {!firstRun && (
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleCancel}
                 disabled={saving}
-                className="h-8 px-3.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.14] text-white/80 transition-colors cursor-pointer"
+                className="pressable h-8 px-3.5 rounded-lg bg-recessed hover:bg-hover border border-hairline text-ink-secondary hover:text-ink cursor-pointer"
               >
                 取消
               </button>
@@ -560,7 +1043,7 @@ export function SettingsDrawer({
             <button
               type="submit"
               disabled={saving}
-              className="h-8 px-4 rounded-lg bg-[#B6FF3B] hover:bg-[#A5F032] disabled:opacity-40 text-[#0B0D0E] font-semibold transition-colors cursor-pointer"
+              className="pressable h-8 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-40 text-white dark:text-[#05130E] font-semibold cursor-pointer"
             >
               {saving ? "保存中…" : "保存配置"}
             </button>

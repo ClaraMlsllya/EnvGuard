@@ -365,22 +365,22 @@ export function AlertQuickControl({
   };
 
   const pillContainerTone = isActivelyWarning
-    ? "bg-[#FF4D4D]/15 border-[#FF5252]/45 shadow-[0_0_14px_-4px_rgba(255,77,77,0.45)]"
+    ? "bg-rose-50 border-rose-300 shadow-[0_2px_10px_-3px_rgba(225,29,72,0.22)] dark:bg-rose-500/15 dark:border-rose-400/45 dark:shadow-[0_0_14px_-4px_rgba(244,63,94,0.45)]"
     : showQuickMute && snapshot.alert_muted
-      ? "bg-white/[0.06] border-white/18"
-      : "bg-white/[0.05] border-white/12";
+      ? "bg-recessed border-hairline-strong"
+      : "bg-recessed border-hairline";
 
   const pillOpenRing = open
     ? isProd
-      ? "border-[#FF6E6E]/85 ring-2 ring-[#FF4D4D]/20"
-      : "border-[#B6FF3B]/65 ring-2 ring-[#B6FF3B]/15"
+      ? "border-rose-500 ring-2 ring-rose-500/20 dark:border-rose-400/80"
+      : "border-emerald-500 ring-2 ring-emerald-500/15 dark:border-emerald-400/65"
     : "";
 
   return (
     <div ref={containerRef} className="relative shrink-0">
       {/* Split Status Pill Trigger */}
       <div
-        className={`inline-flex items-stretch h-7 rounded-[9px] overflow-hidden border transition-all duration-150 ${pillContainerTone} ${pillOpenRing}`}
+        className={`inline-flex items-stretch h-7 rounded-lg overflow-hidden border transition-all duration-150 ${pillContainerTone} ${pillOpenRing}`}
       >
         <button
           type="button"
@@ -390,10 +390,10 @@ export function AlertQuickControl({
           aria-controls={open ? popoverId : undefined}
           onClick={() => (open ? closePopover() : setOpen(true))}
           title="快速设置生产环境全屏警示方式"
-          className={`px-2.5 flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+          className={`pressable px-2.5 flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
             isActivelyWarning
-              ? "text-[#FF948C] hover:bg-white/[0.07] hover:text-white"
-              : "text-white/75 hover:bg-white/[0.07] hover:text-white"
+              ? "text-rose-700 hover:bg-rose-100/80 hover:text-rose-900 dark:text-rose-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+              : "text-ink-secondary hover:bg-hover hover:text-ink"
           }`}
         >
           {!hasAnyAlert || (showQuickMute && snapshot.alert_muted) ? (
@@ -413,7 +413,9 @@ export function AlertQuickControl({
           <>
             <span
               className={`w-px ${
-                isActivelyWarning ? "bg-[#FF5252]/35" : "bg-white/12"
+                isActivelyWarning
+                  ? "bg-rose-300 dark:bg-rose-400/35"
+                  : "bg-hairline-strong"
               }`}
             />
             <button
@@ -425,10 +427,10 @@ export function AlertQuickControl({
                   ? "立即恢复生产全屏警示"
                   : "一键临时暂停本次警示（不改偏好）"
               }
-              className={`w-7 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              className={`pressable w-7 flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 isActivelyWarning
-                  ? "text-[#FF8A80] hover:bg-white/[0.10] hover:text-white"
-                  : "text-white/65 hover:bg-white/[0.10] hover:text-white"
+                  ? "text-rose-600 hover:bg-rose-100 hover:text-rose-900 dark:text-rose-300 dark:hover:bg-white/[0.10] dark:hover:text-white"
+                  : "text-ink-secondary hover:bg-hover hover:text-ink"
               }`}
             >
               {snapshot.alert_muted ? (
@@ -447,27 +449,29 @@ export function AlertQuickControl({
           id={popoverId}
           role="dialog"
           aria-label="生产全屏警示方式设置"
-          className={`absolute right-0 top-[34px] z-30 w-[276px] max-h-[calc(100vh-120px)] overflow-y-auto rounded-[13px] p-2.5 border border-white/15 backdrop-blur-xl shadow-[0_20px_44px_-8px_rgba(0,0,0,0.8)] flex flex-col gap-2.5 ${
+          className={`absolute right-0 top-[34px] z-30 w-[276px] max-h-[calc(100vh-120px)] overflow-y-auto rounded-xl p-2.5 border backdrop-blur-xl shadow-popover flex flex-col gap-2.5 ${
             isProd
-              ? "bg-[#1A1416]/97 ring-1 ring-[#FF4D4D]/15"
-              : "bg-[#171A20]/97"
+              ? "bg-elevated/98 border-rose-200 ring-1 ring-rose-500/15 dark:border-rose-400/30 dark:ring-rose-500/20"
+              : "bg-elevated/98 border-hairline-strong"
           }`}
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 px-0.5">
-            <span className="text-[11.5px] font-semibold text-white/92">
+            <span className="text-[11.5px] font-semibold text-ink">
               生产全屏警示方式
             </span>
             <span
               className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full border leading-none ${
                 isProd
-                  ? "text-[#B6FF3B] bg-[#B6FF3B]/12 border-[#B6FF3B]/25"
-                  : "text-white/60 bg-white/[0.06] border-white/12"
+                  ? "text-emerald-700 bg-emerald-50 border-emerald-300 dark:text-emerald-300 dark:bg-emerald-500/12 dark:border-emerald-400/30"
+                  : "text-ink-muted bg-recessed border-hairline"
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  isProd ? "bg-[#B6FF3B]" : "bg-white/45"
+                  isProd
+                    ? "bg-emerald-500 dark:bg-emerald-400"
+                    : "bg-ink-subtle"
                 }`}
               />
               <span>{isProd ? "即时生效" : "切生产生效"}</span>
@@ -485,42 +489,44 @@ export function AlertQuickControl({
                   type="button"
                   disabled={disabled}
                   onClick={() => handleSelectMode(opt.id)}
-                  className={`rounded-[9px] px-2 py-[7px] border flex items-center gap-2 text-left transition-all cursor-pointer disabled:opacity-45 ${
+                  className={`pressable rounded-lg px-2 py-[7px] border flex items-center gap-2 text-left cursor-pointer disabled:opacity-45 ${
                     active
                       ? isOff
-                        ? "bg-white/12 border-white/35"
-                        : "bg-[#FF4D4D]/16 border-[#FF5252]/70 shadow-[inset_0_0_0_1px_rgba(255,82,82,0.22)]"
-                      : "bg-white/[0.03] border-white/[0.09] hover:bg-white/[0.07] hover:border-white/20"
+                        ? "bg-recessed border-hairline-strong shadow-control"
+                        : "bg-rose-50 border-rose-400 shadow-[inset_0_0_0_1px_rgba(244,63,94,0.16)] dark:bg-rose-500/18 dark:border-rose-400/70 dark:shadow-[inset_0_0_0_1px_rgba(244,63,94,0.22)]"
+                      : "bg-subtle border-hairline hover:bg-hover hover:border-hairline-strong"
                   }`}
                 >
                   {/* Mini Screen Glyph */}
                   <span
                     aria-hidden="true"
-                    className={`w-7 h-[19px] rounded-[4px] bg-black/45 relative overflow-hidden shrink-0 border-[1.5px] ${
+                    className={`w-7 h-[19px] rounded-[4px] bg-[#14171f] dark:bg-black/50 relative overflow-hidden shrink-0 border-[1.5px] ${
                       opt.hasBorder
-                        ? "border-[#FF4D4D] shadow-[inset_0_0_0_1px_rgba(255,77,77,0.55)]"
-                        : "border-white/20"
+                        ? "border-rose-500 shadow-[inset_0_0_0_1px_rgba(244,63,94,0.55)]"
+                        : "border-slate-400/60 dark:border-white/20"
                     }`}
                   >
                     {opt.hasWatermark && (
-                      <span className="absolute inset-0 flex items-center justify-center text-[6.5px] font-extrabold tracking-wider text-[#FF5C5C]/80 -rotate-[18deg] select-none">
+                      <span className="absolute inset-0 flex items-center justify-center text-[6.5px] font-extrabold tracking-wider text-rose-400/90 -rotate-[18deg] select-none">
                         PROD
                       </span>
                     )}
                     {isOff && (
-                      <span className="absolute left-1 right-1 top-[7.5px] h-[1.5px] bg-white/40 -rotate-[28deg]" />
+                      <span className="absolute left-1 right-1 top-[7.5px] h-[1.5px] bg-white/55 -rotate-[28deg]" />
                     )}
                   </span>
 
                   <span className="flex flex-col min-w-0">
                     <span
                       className={`text-[11px] font-semibold leading-tight truncate ${
-                        active && !isOff ? "text-[#FFA49E]" : "text-white/90"
+                        active && !isOff
+                          ? "text-rose-700 dark:text-rose-200"
+                          : "text-ink"
                       }`}
                     >
                       {opt.label}
                     </span>
-                    <span className="text-[9.5px] text-white/42 leading-tight mt-0.5 truncate">
+                    <span className="text-[9.5px] text-ink-muted leading-tight mt-0.5 truncate">
                       {opt.sublabel}
                     </span>
                   </span>
@@ -531,8 +537,8 @@ export function AlertQuickControl({
 
           {/* Watermark Fine-Tuning Box */}
           {draft.watermark_enabled && (
-            <div className="rounded-[9px] bg-black/30 border border-white/[0.07] px-2.5 py-2 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[10.5px] text-white/68">
+            <div className="rounded-lg bg-recessed border border-hairline px-2.5 py-2 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[10.5px] text-ink-secondary">
                 <span className="shrink-0">水印透明度</span>
                 <div className="flex items-center gap-1.5 flex-1 max-w-[155px]">
                   <input
@@ -561,15 +567,15 @@ export function AlertQuickControl({
                     onMouseUp={flushPersist}
                     onKeyUp={flushPersist}
                     onBlur={flushPersist}
-                    className="flex-1 accent-[#FF4D4D] cursor-pointer h-1"
+                    className="flex-1 accent-rose-500 cursor-pointer h-1"
                   />
-                  <span className="font-mono-code text-[10.5px] text-[#FF8A80] w-8 text-right shrink-0">
+                  <span className="font-mono-code tabular-nums text-[10.5px] text-rose-600 dark:text-rose-300 w-8 text-right shrink-0">
                     {draft.watermark_opacity}%
                   </span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 text-[10.5px] text-white/75">
+              <div className="flex items-center justify-between gap-2 text-[10.5px] text-ink-secondary">
                 <span
                   onClick={handleToggleShowDb}
                   className="cursor-pointer select-none"
@@ -584,11 +590,13 @@ export function AlertQuickControl({
                   disabled={disabled}
                   onClick={handleToggleShowDb}
                   className={`w-[30px] h-[17px] rounded-full relative transition-colors duration-150 shrink-0 cursor-pointer disabled:opacity-45 ${
-                    draft.watermark_show_db ? "bg-[#FF4D4D]" : "bg-white/15"
+                    draft.watermark_show_db
+                      ? "bg-rose-500"
+                      : "bg-slate-300 dark:bg-white/15"
                   }`}
                 >
                   <span
-                    className={`block w-[13px] h-[13px] rounded-full bg-white absolute top-[2px] left-[2px] transition-transform duration-150 ${
+                    className={`block w-[13px] h-[13px] rounded-full bg-white shadow-xs absolute top-[2px] left-[2px] transition-transform duration-150 ${
                       draft.watermark_show_db ? "translate-x-[13px]" : "translate-x-0"
                     }`}
                   />
@@ -603,10 +611,10 @@ export function AlertQuickControl({
               type="button"
               disabled={disabled}
               onClick={handleToggleMute}
-              className={`w-full h-[29px] rounded-[8px] border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-45 ${
+              className={`pressable w-full h-[29px] rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${
                 snapshot.alert_muted
-                  ? "bg-[#FF4D4D]/18 border-[#FF5252]/45 text-[#FFA49E] hover:bg-[#FF4D4D]/28"
-                  : "bg-white/[0.05] border-white/10 text-white/78 hover:bg-white/[0.10] hover:text-white"
+                  ? "bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100 dark:bg-rose-500/18 dark:border-rose-400/45 dark:text-rose-200 dark:hover:bg-rose-500/28"
+                  : "bg-recessed border-hairline text-ink-secondary hover:bg-hover hover:text-ink"
               }`}
             >
               {snapshot.alert_muted ? (

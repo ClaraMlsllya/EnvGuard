@@ -4,7 +4,7 @@ pub mod config;
 pub mod env_io;
 pub mod evaluator;
 pub mod log;
-pub mod orb;
+pub mod panel;
 pub mod runner;
 pub mod state;
 pub mod switcher;
@@ -18,26 +18,27 @@ use crate::config::{data_dir, save_config, AppConfig};
 use crate::env_io::backup_folder_for_project;
 use crate::evaluator::EnvLevel;
 use crate::log::{log_poll_error, log_post, log_switch};
-use crate::orb::{
-    do_collapse_to_orb, do_expand_from_orb, do_hide_to_tray, spawn_orb_hover_task,
+use crate::panel::{
+    do_hide_to_taskbar, do_show_dashboard, handle_main_focus_lost, handle_taskbar_left_click,
     toggle_panel_visibility,
 };
 use crate::runner::{build_commands, run_post_commands};
-use crate::state::{AppState, ToastPayload};
+use crate::state::{AppState, ToastPayload, WindowMode};
 use crate::switcher::{execute_switch, prepare_switch};
 use crate::tray::{
-    init_tray, update_tray, MENU_OPEN_BACKUPS, MENU_QUICK_DEV, MENU_QUIT, MENU_SHOW_MAIN,
-    MENU_TOGGLE_ALERT, MENU_TOGGLE_ORB,
+    init_tray, refresh_tray_metrics, update_tray, MENU_OPEN_BACKUPS, MENU_QUICK_DEV, MENU_QUIT,
+    MENU_SHOW_MAIN, MENU_TOGGLE_ALERT,
 };
 use crate::updater::{spawn_startup_update_check, PendingUpdateState};
 use crate::watcher::{evaluate_once, spawn_watcher};
 use crate::win_native::monitor::monitor_work_area_for_point;
 use crate::win_native::screen_alert::AlertStyle;
+use crate::win_native::taskbar::{TaskbarEvent, TaskbarPillState};
 use chrono::Local;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, Listener, LogicalSize, Manager, PhysicalPosition, RunEvent, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, RunEvent, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::mpsc;
@@ -54,13 +55,28 @@ pub(crate) fn emit_toast(app: &AppHandle, text: impl Into<String>, kind: &str) {
 
 pub(crate) fn sync_side_effects_and_emit(app: &AppHandle) {
     let state = app.state::<Arc<AppState>>();
-    let (level, db_display, alert_muted, prod_cache_sticky, collapsed, alert_style) = {
+    let exiting = state.exiting.load(Ordering::SeqCst);
+    let (
+        level,
+        db_display,
+        alert_muted,
+        prod_cache_sticky,
+        dashboard_visible,
+        alert_style,
+        taskbar_state,
+    ) = {
         let g = state.inner.lock().unwrap();
-        let (lvl, db) = g
+        let (lvl, db, has_risk) = g
             .last_poll
             .as_ref()
-            .map(|p| (p.level, p.db_display.clone()))
-            .unwrap_or((EnvLevel::Unknown, "—".to_string()));
+            .map(|p| {
+                (
+                    p.level,
+                    p.db_display.clone(),
+                    !p.risk_warnings.is_empty() || p.config_cached || g.prod_cache_sticky,
+                )
+            })
+            .unwrap_or((EnvLevel::Unknown, "—".to_string(), g.prod_cache_sticky));
         let style = if let Some(ref cfg) = g.config {
             AlertStyle {
                 border_enabled: cfg.alert_border_enabled,
@@ -76,18 +92,66 @@ pub(crate) fn sync_side_effects_and_emit(app: &AppHandle) {
         } else {
             AlertStyle::default()
         };
-        (lvl, db, g.alert_muted, g.prod_cache_sticky, g.collapsed, style)
+        let dash_vis = g.window_mode == WindowMode::Dashboard && g.main_visible;
+        let tb = if let Some(ref cfg) = g.config {
+            let (mode, position, density, offset_x) = if let Some(ref pv) = g.widget_preview {
+                (
+                    pv.mode.clone(),
+                    pv.position.clone(),
+                    pv.density.clone(),
+                    pv.offset_x,
+                )
+            } else {
+                (
+                    cfg.widget_mode.clone(),
+                    cfg.taskbar_position.clone(),
+                    cfg.taskbar_density.clone(),
+                    cfg.taskbar_offset_x,
+                )
+            };
+            TaskbarPillState {
+                mode,
+                level: lvl,
+                db_display: db.clone(),
+                position,
+                density,
+                offset_x,
+                orb_x: cfg.window.orb_x,
+                orb_y: cfg.window.orb_y,
+                has_risk,
+                alert_muted: g.alert_muted,
+                dashboard_visible: dash_vis,
+            }
+        } else {
+            TaskbarPillState {
+                mode: "taskbar".to_string(),
+                level: EnvLevel::Unknown,
+                db_display: "未配置".to_string(),
+                position: "right".to_string(),
+                density: "standard".to_string(),
+                offset_x: 0,
+                orb_x: None,
+                orb_y: None,
+                has_risk: false,
+                alert_muted: false,
+                dashboard_visible: dash_vis,
+            }
+        };
+        (lvl, db, g.alert_muted, g.prod_cache_sticky, dash_vis, style, tb)
     };
 
-    // Keep full-screen red alert / watermark active in PROD — AND while leaving PROD with
-    // stale Laravel config cache still on disk (B06) — unless muted or disabled by user.
-    if (level == EnvLevel::Prod || prod_cache_sticky)
-        && !alert_muted
-        && alert_style.has_any_visual()
-    {
-        state.alert.show(alert_style);
-    } else {
-        state.alert.hide();
+    if !exiting {
+        // Keep full-screen red alert / watermark active in PROD — AND while leaving PROD with
+        // stale Laravel config cache still on disk (B06) — unless muted or disabled by user.
+        if (level == EnvLevel::Prod || prod_cache_sticky)
+            && !alert_muted
+            && alert_style.has_any_visual()
+        {
+            state.alert.show(alert_style);
+        } else {
+            state.alert.hide();
+        }
+        state.taskbar.update(taskbar_state);
     }
 
     // Update main window title for taskbar clarity
@@ -101,7 +165,7 @@ pub(crate) fn sync_side_effects_and_emit(app: &AppHandle) {
         let _ = main_win.set_title(title);
     }
 
-    update_tray(app, level, &db_display, alert_muted, collapsed);
+    update_tray(app, level, &db_display, alert_muted, dashboard_visible);
 
     let snapshot = state.build_snapshot();
     let _ = app.emit("env-state-changed", &snapshot);
@@ -234,12 +298,13 @@ fn spawn_commands_with_feedback(
                 .join("config.php")
                 .is_file();
             if cache_still_present {
-                let main_visible = app
-                    .get_webview_window("main")
-                    .and_then(|w| w.is_visible().ok())
-                    .unwrap_or(false);
-                if !main_visible {
-                    do_expand_from_orb(&app);
+                let needs_dashboard = {
+                    let st = app.state::<Arc<AppState>>();
+                    let g = st.inner.lock().unwrap();
+                    g.window_mode != WindowMode::Dashboard || !g.main_visible
+                };
+                if needs_dashboard {
+                    do_show_dashboard(&app);
                 }
             }
             emit_toast(&app, format!("⚠ {}（{}）", fail_prefix, detail), "warning");
@@ -292,24 +357,49 @@ pub(crate) fn spawn_config_clear_command(app: AppHandle, cfg: AppConfig) {
     );
 }
 
-pub(crate) fn snapshot_main_window_geometry(app: &AppHandle, cfg: &mut AppConfig) {
-    if let Some(main_win) = app.get_webview_window("main") {
-        if let Ok(pos) = main_win.outer_position() {
-            if pos.x > -10000 && pos.y > -10000 {
-                cfg.window.x = Some(pos.x);
-                cfg.window.y = Some(pos.y);
-            }
-        }
-        if let (Ok(size), Ok(scale)) = (main_win.inner_size(), main_win.scale_factor()) {
-            if scale > 0.0 && size.width > 100 && size.height > 100 {
-                let lw = ((size.width as f64) / scale).round() as u32;
-                let lh = ((size.height as f64) / scale).round() as u32;
-                if (480..=3840).contains(&lw) && (480..=2160).contains(&lh) {
-                    cfg.window.width = Some(lw);
-                    cfg.window.height = Some(lh);
-                }
-            }
-        }
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DashboardGeometry {
+    pub x: Option<i32>,
+    pub y: Option<i32>,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Sample Dashboard window geometry WITHOUT holding `AppState::inner` or `config_io_lock`,
+/// because `tauri-runtime-wry` window getters synchronously dispatch to the main UI thread.
+pub(crate) fn sample_main_window_geometry(app: &AppHandle) -> Option<DashboardGeometry> {
+    let main_win = app.get_webview_window("main")?;
+    if main_win.is_minimized().unwrap_or(false) || !main_win.is_visible().unwrap_or(false) {
+        return None;
+    }
+    let (size, scale) = (main_win.inner_size().ok()?, main_win.scale_factor().ok()?);
+    if scale <= 0.0 || size.width <= 100 || size.height <= 100 {
+        return None;
+    }
+    let lw = ((size.width as f64) / scale).round() as u32;
+    let lh = ((size.height as f64) / scale).round() as u32;
+    if !(480..=3840).contains(&lw) || !(480..=2160).contains(&lh) {
+        return None;
+    }
+    let (x, y) = match main_win.outer_position() {
+        Ok(pos) if pos.x > -10000 && pos.y > -10000 => (Some(pos.x), Some(pos.y)),
+        _ => (None, None),
+    };
+    Some(DashboardGeometry {
+        x,
+        y,
+        width: lw,
+        height: lh,
+    })
+}
+
+/// Apply a pre-sampled valid Dashboard geometry into `cfg.window`.
+pub(crate) fn apply_dashboard_geometry(cfg: &mut AppConfig, geo: DashboardGeometry) {
+    cfg.window.width = Some(geo.width);
+    cfg.window.height = Some(geo.height);
+    if let (Some(x), Some(y)) = (geo.x, geo.y) {
+        cfg.window.x = Some(x);
+        cfg.window.y = Some(y);
     }
 }
 
@@ -318,10 +408,21 @@ pub(crate) fn do_exit_app(app: &AppHandle) {
     if state.exiting.swap(true, Ordering::SeqCst) {
         return;
     }
-    state.orb_gen.fetch_add(1, Ordering::SeqCst);
-    state.wake_orb_hover();
+    state.panel_gen.fetch_add(1, Ordering::SeqCst);
 
-    // Abort background watcher
+    // Sample window geometry BEFORE acquiring config_io_lock / state.inner to prevent
+    // AB-BA deadlock with the Tauri main UI thread.
+    let should_sample = {
+        let g = state.inner.lock().unwrap();
+        g.applied_window_mode == WindowMode::Dashboard
+    };
+    let sampled_geo = if should_sample {
+        sample_main_window_geometry(app)
+    } else {
+        None
+    };
+
+    // Abort background watcher and persist last valid Dashboard geometry
     let _cfg_io = state.config_io_lock.lock().unwrap();
     let cfg_to_save = {
         let mut g = state.inner.lock().unwrap();
@@ -330,8 +431,13 @@ pub(crate) fn do_exit_app(app: &AppHandle) {
         }
         g.watcher_force_tx = None;
 
+        let is_applied_dashboard = g.applied_window_mode == WindowMode::Dashboard;
         if let Some(ref mut cfg) = g.config {
-            snapshot_main_window_geometry(app, cfg);
+            if is_applied_dashboard {
+                if let Some(geo) = sampled_geo {
+                    apply_dashboard_geometry(cfg, geo);
+                }
+            }
             Some(cfg.clone())
         } else {
             None
@@ -342,6 +448,7 @@ pub(crate) fn do_exit_app(app: &AppHandle) {
         let _ = save_config(&cfg, None);
     }
 
+    state.taskbar.shutdown();
     state.alert.shutdown();
     app.exit(0);
 }
@@ -379,14 +486,15 @@ pub(crate) fn open_system_folder(path: &Path) -> Result<(), String> {
 pub(crate) fn handle_native_menu_action(app: &AppHandle, id: &str) {
     match id {
         MENU_SHOW_MAIN => {
-            do_expand_from_orb(app);
-        }
-        MENU_TOGGLE_ORB => {
-            let collapsed = app.state::<Arc<AppState>>().inner.lock().unwrap().collapsed;
-            if collapsed {
-                do_expand_from_orb(app);
+            let dash_visible = {
+                let st = app.state::<Arc<AppState>>();
+                let g = st.inner.lock().unwrap();
+                g.window_mode == WindowMode::Dashboard && g.main_visible
+            };
+            if dash_visible {
+                do_hide_to_taskbar(app);
             } else {
-                do_collapse_to_orb(app);
+                do_show_dashboard(app);
             }
         }
         MENU_QUICK_DEV => {
@@ -620,7 +728,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            do_expand_from_orb(app);
+            do_show_dashboard(app);
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_state)
@@ -631,7 +739,7 @@ pub fn run() {
 
             // Restore saved window position, size, topmost, autostart, and global shortcut
             let state = handle.state::<Arc<AppState>>();
-            let (saved_pos, saved_size, topmost, autostart, shortcut) = {
+            let (saved_pos, saved_size, topmost, autostart, shortcut, initial_theme_mode) = {
                 let g = state.inner.lock().unwrap();
                 if let Some(ref cfg) = g.config {
                     let pos = match (cfg.window.x, cfg.window.y) {
@@ -648,20 +756,35 @@ pub fn run() {
                         cfg.window.topmost,
                         cfg.autostart,
                         cfg.global_shortcut.clone(),
+                        cfg.theme_mode.clone(),
                     )
                 } else {
-                    (None, None, true, false, "Alt+Shift+E".to_string())
+                    (
+                        None,
+                        None,
+                        true,
+                        false,
+                        "Alt+Shift+E".to_string(),
+                        "system".to_string(),
+                    )
                 }
             };
 
             let _ = apply_autostart(&handle, autostart);
             let _ = apply_global_shortcut(&handle, &shortcut);
 
+            {
+                let follow_system = initial_theme_mode == "system";
+                let effective_dark = match initial_theme_mode.as_str() {
+                    "dark" => true,
+                    "light" => false,
+                    _ => crate::win_native::taskbar::is_windows_app_dark_theme(),
+                };
+                commands::apply_main_window_theme(&handle, effective_dark, follow_system);
+            }
+
             if let Some(main_win) = handle.get_webview_window("main") {
                 let _ = main_win.set_always_on_top(topmost);
-                if let Some((w, h)) = saved_size {
-                    let _ = main_win.set_size(LogicalSize::new(w as f64, h as f64));
-                }
                 if let Some((x, y)) = saved_pos {
                     let mon = monitor_work_area_for_point(x + 200, y + 180);
                     if x >= mon.x - 100
@@ -672,16 +795,115 @@ pub fn run() {
                         let _ = main_win.set_position(PhysicalPosition::new(x, y));
                     }
                 }
+                if let Some((w, h)) = saved_size {
+                    let _ = main_win.set_size(LogicalSize::new(w as f64, h as f64));
+                }
             }
 
-            // Listen for tray left-click restore event
-            let restore_handle = handle.clone();
-            app.listen("tray-restore-requested", move |_| {
-                do_expand_from_orb(&restore_handle);
+            // Start native Win32 widget host (taskbar pill / desktop orb) after `tao` has
+            // initialized PerMonitorV2 DPI awareness
+            let (tb_tx, mut tb_rx) = mpsc::unbounded_channel::<TaskbarEvent>();
+            let initial_tb = {
+                let g = state.inner.lock().unwrap();
+                if let Some(ref cfg) = g.config {
+                    TaskbarPillState {
+                        mode: cfg.widget_mode.clone(),
+                        level: EnvLevel::Unknown,
+                        db_display: "加载中".to_string(),
+                        position: cfg.taskbar_position.clone(),
+                        density: cfg.taskbar_density.clone(),
+                        offset_x: cfg.taskbar_offset_x,
+                        orb_x: cfg.window.orb_x,
+                        orb_y: cfg.window.orb_y,
+                        has_risk: false,
+                        alert_muted: g.alert_muted,
+                        dashboard_visible: true,
+                    }
+                } else {
+                    TaskbarPillState {
+                        mode: "taskbar".to_string(),
+                        level: EnvLevel::Unknown,
+                        db_display: "未配置".to_string(),
+                        position: "right".to_string(),
+                        density: "standard".to_string(),
+                        offset_x: 0,
+                        orb_x: None,
+                        orb_y: None,
+                        has_risk: false,
+                        alert_muted: false,
+                        dashboard_visible: true,
+                    }
+                }
+            };
+            let stopped_flag = state.taskbar.stopped_flag();
+            let tb_app = handle.clone();
+            let consumer_handle = tauri::async_runtime::spawn(async move {
+                while let Some(event) = tb_rx.recv().await {
+                    if stopped_flag.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let st = tb_app.state::<Arc<AppState>>();
+                    // Transient `exiting == true` during installer launch drops events without
+                    // terminating the consumer so `recover_after_install_failure` stays clickable.
+                    if st.exiting.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    match event {
+                        TaskbarEvent::LeftClick(anchor) => {
+                            handle_taskbar_left_click(&tb_app, anchor);
+                        }
+                        TaskbarEvent::OpenDashboard => {
+                            do_show_dashboard(&tb_app);
+                        }
+                        TaskbarEvent::OrbMoved(ox, oy) => {
+                            let st_clone = Arc::clone(st.inner());
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _cfg_io = st_clone.config_io_lock.lock().unwrap();
+                                let cfg_save = {
+                                    let mut g = st_clone.inner.lock().unwrap();
+                                    if let Some(ref mut cfg) = g.config {
+                                        cfg.window.orb_x = Some(ox);
+                                        cfg.window.orb_y = Some(oy);
+                                        let mut cloned = cfg.clone();
+                                        cloned.alert_muted = g.alert_muted;
+                                        Some(cloned)
+                                    } else {
+                                        None
+                                    }
+                                };
+                                if let Some(cfg) = cfg_save {
+                                    let _ = save_config(&cfg, None);
+                                }
+                            })
+                            .await;
+                        }
+                        TaskbarEvent::MenuAction(action_id) => {
+                            handle_native_menu_action(&tb_app, action_id);
+                        }
+                        TaskbarEvent::TrayMetricsChanged => {
+                            refresh_tray_metrics(&tb_app);
+                        }
+                        TaskbarEvent::SystemThemeChanged(sys_dark) => {
+                            let is_system_mode = {
+                                let g = st.inner.lock().unwrap();
+                                g.config
+                                    .as_ref()
+                                    .map(|c| c.theme_mode == "system")
+                                    .unwrap_or(true)
+                            };
+                            if is_system_mode {
+                                commands::apply_main_window_theme(&tb_app, sys_dark, true);
+                            }
+                            let snapshot = st.build_snapshot();
+                            let _ = tb_app.emit("env-state-changed", &snapshot);
+                        }
+                    }
+                }
             });
+            state.taskbar.set_consumer_handle(consumer_handle);
+            state.taskbar.start(tb_tx, initial_tb);
 
             restart_watcher(&handle);
-            spawn_orb_hover_task(handle.clone());
             spawn_startup_update_check(handle);
             Ok(())
         })
@@ -689,30 +911,34 @@ pub fn run() {
             handle_native_menu_action(app, event.id().as_ref());
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "orb" {
-                    api.prevent_close();
-                    do_expand_from_orb(window.app_handle());
-                    return;
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::Focused(false) => {
+                    handle_main_focus_lost(window.app_handle());
                 }
-                if window.label() == "main" {
+                WindowEvent::CloseRequested { api, .. } => {
                     let app = window.app_handle();
                     let state = app.state::<Arc<AppState>>();
-                    let close_action = state
-                        .inner
-                        .lock()
-                        .unwrap()
-                        .config
-                        .as_ref()
-                        .map(|c| c.close_action.clone())
-                        .unwrap_or_else(|| "exit".to_string());
+                    let (is_flyout, close_action) = {
+                        let g = state.inner.lock().unwrap();
+                        let ca = g
+                            .config
+                            .as_ref()
+                            .map(|c| c.close_action.clone())
+                            .unwrap_or_else(|| "exit".to_string());
+                        (g.window_mode == WindowMode::Flyout, ca)
+                    };
                     api.prevent_close();
-                    if close_action == "minimize" {
-                        do_hide_to_tray(app);
+                    // Never exit the daemon when user presses Alt+F4 while Flyout is focused
+                    if is_flyout || close_action == "minimize" {
+                        do_hide_to_taskbar(app);
                     } else {
                         do_exit_app(app);
                     }
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -729,13 +955,14 @@ pub fn run() {
             commands::cmd_open_folder,
             commands::cmd_toggle_topmost,
             commands::cmd_update_alert_settings,
+            commands::cmd_update_taskbar_settings,
+            commands::cmd_sync_window_theme,
             commands::cmd_toggle_alert_mute,
-            orb::cmd_collapse_to_orb,
-            orb::cmd_expand_from_orb,
-            orb::cmd_orb_drag_start,
-            orb::cmd_orb_drag_move,
-            orb::cmd_orb_drag_end,
-            orb::cmd_orb_context_menu,
+            panel::cmd_frontend_ready,
+            panel::cmd_show_dashboard,
+            panel::cmd_hide_to_taskbar,
+            panel::cmd_resize_flyout,
+            panel::cmd_set_flyout_blur_lock,
             commands::cmd_hide_to_tray,
             commands::cmd_handle_close_button,
             commands::cmd_exit_app,

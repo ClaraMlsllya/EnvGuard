@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const MAX_DISPLAY_CHARS: usize = 64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EnvLevel {
     Dev,

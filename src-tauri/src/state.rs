@@ -3,13 +3,23 @@ use crate::config::{self, data_dir, load_config, log_path, AppConfig};
 use crate::evaluator::{EnvLevel, EnvMetaPreview};
 use crate::runner::{is_unc_or_wsl_path, parse_wsl_path};
 use crate::watcher::PollOutcome;
+use crate::win_native::monitor::ScreenRect;
 use crate::win_native::screen_alert::ScreenAlertController;
+use crate::win_native::taskbar::TaskbarController;
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, Mutex as AsyncMutex, Notify};
+use std::sync::Mutex;
+use std::time::Instant;
+use tokio::sync::{mpsc, Mutex as AsyncMutex};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowMode {
+    Dashboard,
+    Flyout,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvSnapshot {
@@ -29,7 +39,7 @@ pub struct EnvSnapshot {
     pub wsl_distro: Option<String>,
     pub watch_mode: String,
     pub busy: bool,
-    pub collapsed: bool,
+    pub window_mode: WindowMode,
     pub main_visible: bool,
     pub alert_muted: bool,
     pub alert_active: bool,
@@ -47,7 +57,14 @@ pub struct EnvSnapshot {
     pub close_action: String,
     pub poll_ms: u64,
     pub php_bin: String,
-    pub auto_collapse_after_switch: bool,
+    pub auto_hide_after_switch: bool,
+    pub theme_mode: String,
+    pub system_dark: bool,
+    pub widget_mode: String,
+    pub taskbar_enabled: bool,
+    pub taskbar_position: String,
+    pub taskbar_density: String,
+    pub taskbar_offset_x: i32,
     pub auto_check_updates: bool,
     pub app_version: String,
     pub is_portable: bool,
@@ -55,8 +72,6 @@ pub struct EnvSnapshot {
     pub global_shortcut: String,
     pub shortcut_active: bool,
     pub shortcut_error: Option<String>,
-    pub orb_dock: Option<String>,
-    pub orb_peeked: bool,
     pub backup_count: usize,
 }
 
@@ -95,6 +110,19 @@ pub struct AlertSettingsPayload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskbarSettingsPayload {
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default = "default_settings_true")]
+    pub enabled: bool,
+    pub position: String,
+    pub density: String,
+    pub offset_x: i32,
+    #[serde(default = "default_settings_true")]
+    pub persist: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SettingsPayload {
     pub project_path: String,
     pub dev_db: String,
@@ -107,7 +135,8 @@ pub struct SettingsPayload {
     pub topmost: bool,
     pub poll_ms: u64,
     pub php_bin: String,
-    pub auto_collapse_after_switch: bool,
+    #[serde(default, alias = "auto_collapse_after_switch")]
+    pub auto_hide_after_switch: bool,
     #[serde(default = "default_settings_true")]
     pub auto_check_updates: bool,
     #[serde(default)]
@@ -122,30 +151,35 @@ pub struct SettingsPayload {
     pub alert_watermark_opacity: Option<u8>,
     #[serde(default)]
     pub alert_watermark_show_db: Option<bool>,
+    #[serde(default)]
+    pub theme_mode: Option<String>,
+    #[serde(default)]
+    pub widget_mode: Option<String>,
+    #[serde(default)]
+    pub taskbar_enabled: Option<bool>,
+    #[serde(default)]
+    pub taskbar_position: Option<String>,
+    #[serde(default)]
+    pub taskbar_density: Option<String>,
+    #[serde(default)]
+    pub taskbar_offset_x: Option<i32>,
 }
 
 fn default_settings_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OrbDockPayload {
-    pub dock_edge: Option<String>,
-    pub peeked: bool,
-}
-
-pub(crate) struct OrbRuntime {
-    pub pos: Option<(i32, i32)>,
-    pub dock_edge: Option<String>,
-    pub dock_anchor: Option<i32>,
-    pub peeked: bool,
-    pub wait_hover_leave: bool,
-    pub dragging: bool,
-    pub drag_offset: (i32, i32),
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WidgetPreviewOverride {
+    pub mode: String,
+    pub position: String,
+    pub density: String,
+    pub offset_x: i32,
 }
 
 pub(crate) struct InnerState {
     pub config: Option<AppConfig>,
+    pub widget_preview: Option<WidgetPreviewOverride>,
     pub config_error: Option<String>,
     pub config_gen: u64,
     pub last_poll: Option<PollOutcome>,
@@ -153,13 +187,19 @@ pub(crate) struct InnerState {
     pub last_error_sig: Option<(String, String)>,
     pub backup_count: usize,
     pub busy: bool,
-    pub collapsed: bool,
+    pub window_mode: WindowMode,
+    pub applied_window_mode: WindowMode,
     pub main_visible: bool,
+    pub flyout_anchor: Option<ScreenRect>,
+    pub flyout_from_tray: bool,
+    pub flyout_logical_height: f64,
+    pub flyout_blur_locked: bool,
+    pub flyout_opened_at: Option<Instant>,
+    pub last_flyout_hidden_at: Option<Instant>,
     pub alert_muted: bool,
     pub prod_cache_sticky: bool,
     pub shortcut_active: bool,
     pub shortcut_error: Option<String>,
-    pub orb: OrbRuntime,
     pub watcher_handle: Option<tauri::async_runtime::JoinHandle<()>>,
     pub watcher_force_tx: Option<mpsc::Sender<()>>,
 }
@@ -207,10 +247,10 @@ pub struct AppState {
     pub(crate) inner: Mutex<InnerState>,
     pub(crate) config_io_lock: Mutex<()>,
     pub(crate) write_lock: AsyncMutex<()>,
-    pub(crate) orb_lifecycle_lock: AsyncMutex<()>,
-    pub(crate) orb_gen: AtomicU64,
+    pub(crate) panel_lifecycle_lock: AsyncMutex<()>,
+    pub(crate) panel_gen: AtomicU64,
     pub(crate) alert: ScreenAlertController,
-    pub(crate) orb_hover_notify: Arc<Notify>,
+    pub(crate) taskbar: TaskbarController,
     pub(crate) exiting: AtomicBool,
     pub(crate) data_dir: PathBuf,
     pub(crate) log_path: PathBuf,
@@ -228,24 +268,12 @@ impl AppState {
             .as_ref()
             .map(|c| count_backups(c, &dir))
             .unwrap_or(0);
-        let (dock_edge, dock_anchor, orb_pos, alert_muted) = if let Some(ref c) = cfg {
-            let pos = match (c.window.orb_x, c.window.orb_y) {
-                (Some(x), Some(y)) => Some((x, y)),
-                _ => None,
-            };
-            (
-                c.window.orb_dock.clone(),
-                c.window.orb_anchor,
-                pos,
-                c.alert_muted,
-            )
-        } else {
-            (None, None, None, false)
-        };
+        let alert_muted = cfg.as_ref().map(|c| c.alert_muted).unwrap_or(false);
 
         Self {
             inner: Mutex::new(InnerState {
                 config: cfg,
+                widget_preview: None,
                 config_error: cfg_err,
                 config_gen: 0,
                 last_poll: None,
@@ -253,38 +281,32 @@ impl AppState {
                 last_error_sig: None,
                 backup_count: initial_backup_count,
                 busy: false,
-                collapsed: false,
-                main_visible: true,
+                window_mode: WindowMode::Dashboard,
+                applied_window_mode: WindowMode::Dashboard,
+                main_visible: false,
+                flyout_anchor: None,
+                flyout_from_tray: false,
+                flyout_logical_height: 316.0,
+                flyout_blur_locked: false,
+                flyout_opened_at: None,
+                last_flyout_hidden_at: None,
                 alert_muted,
                 prod_cache_sticky: false,
                 shortcut_active: false,
                 shortcut_error: None,
-                orb: OrbRuntime {
-                    pos: orb_pos,
-                    dock_edge,
-                    dock_anchor,
-                    peeked: false,
-                    wait_hover_leave: false,
-                    dragging: false,
-                    drag_offset: (0, 0),
-                },
                 watcher_handle: None,
                 watcher_force_tx: None,
             }),
             write_lock: AsyncMutex::new(()),
-            orb_lifecycle_lock: AsyncMutex::new(()),
-            orb_gen: AtomicU64::new(0),
+            panel_lifecycle_lock: AsyncMutex::new(()),
+            panel_gen: AtomicU64::new(0),
             config_io_lock: Mutex::new(()),
             alert: ScreenAlertController::new(),
-            orb_hover_notify: Arc::new(Notify::new()),
+            taskbar: TaskbarController::new(),
             exiting: AtomicBool::new(false),
             data_dir: dir,
             log_path: lp,
         }
-    }
-
-    pub(crate) fn wake_orb_hover(&self) {
-        self.orb_hover_notify.notify_one();
     }
 
     /// Build a pure in-memory UI snapshot without performing any filesystem or WSL I/O under lock.
@@ -308,7 +330,7 @@ impl AppState {
                 wsl_distro: None,
                 watch_mode: "poll".to_string(),
                 busy: guard.busy,
-                collapsed: guard.collapsed,
+                window_mode: guard.window_mode,
                 main_visible: guard.main_visible,
                 alert_muted: guard.alert_muted,
                 alert_active: self.alert.is_visible(),
@@ -326,7 +348,14 @@ impl AppState {
                 close_action: "exit".to_string(),
                 poll_ms: 500,
                 php_bin: "php".to_string(),
-                auto_collapse_after_switch: true,
+                auto_hide_after_switch: false,
+                theme_mode: "system".to_string(),
+                system_dark: crate::win_native::taskbar::is_windows_app_dark_theme(),
+                widget_mode: "taskbar".to_string(),
+                taskbar_enabled: true,
+                taskbar_position: "right".to_string(),
+                taskbar_density: "standard".to_string(),
+                taskbar_offset_x: 0,
                 auto_check_updates: true,
                 app_version: env!("CARGO_PKG_VERSION").to_string(),
                 is_portable: !config::is_installed_edition(),
@@ -334,8 +363,6 @@ impl AppState {
                 global_shortcut: "Alt+Shift+E".to_string(),
                 shortcut_active: guard.shortcut_active,
                 shortcut_error: guard.shortcut_error.clone(),
-                orb_dock: None,
-                orb_peeked: false,
                 backup_count: 0,
             };
         };
@@ -411,7 +438,7 @@ impl AppState {
                 "notify".to_string()
             },
             busy: guard.busy,
-            collapsed: guard.collapsed,
+            window_mode: guard.window_mode,
             main_visible: guard.main_visible,
             alert_muted: guard.alert_muted,
             alert_active: self.alert.is_visible(),
@@ -429,7 +456,14 @@ impl AppState {
             close_action: cfg.close_action.clone(),
             poll_ms: cfg.poll_ms,
             php_bin: cfg.php_bin.clone(),
-            auto_collapse_after_switch: cfg.auto_collapse_after_switch,
+            auto_hide_after_switch: cfg.auto_hide_after_switch,
+            theme_mode: cfg.theme_mode.clone(),
+            system_dark: crate::win_native::taskbar::is_windows_app_dark_theme(),
+            widget_mode: cfg.widget_mode.clone(),
+            taskbar_enabled: cfg.widget_mode == "taskbar",
+            taskbar_position: cfg.taskbar_position.clone(),
+            taskbar_density: cfg.taskbar_density.clone(),
+            taskbar_offset_x: cfg.taskbar_offset_x,
             auto_check_updates: cfg.auto_check_updates,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             is_portable: !config::is_installed_edition(),
@@ -437,8 +471,6 @@ impl AppState {
             global_shortcut: cfg.global_shortcut.clone(),
             shortcut_active: guard.shortcut_active,
             shortcut_error: guard.shortcut_error.clone(),
-            orb_dock: guard.orb.dock_edge.clone(),
-            orb_peeked: guard.orb.peeked,
             backup_count: guard.backup_count,
         }
     }
@@ -468,6 +500,7 @@ mod tests {
     fn blank_inner(alert_muted: bool) -> InnerState {
         InnerState {
             config: None,
+            widget_preview: None,
             config_error: None,
             config_gen: 0,
             last_poll: None,
@@ -475,21 +508,19 @@ mod tests {
             last_error_sig: None,
             backup_count: 0,
             busy: false,
-            collapsed: false,
+            window_mode: WindowMode::Dashboard,
+            applied_window_mode: WindowMode::Dashboard,
             main_visible: true,
+            flyout_anchor: None,
+            flyout_from_tray: false,
+            flyout_logical_height: 292.0,
+            flyout_blur_locked: false,
+            flyout_opened_at: None,
+            last_flyout_hidden_at: None,
             alert_muted,
             prod_cache_sticky: false,
             shortcut_active: false,
             shortcut_error: None,
-            orb: OrbRuntime {
-                pos: None,
-                dock_edge: None,
-                dock_anchor: None,
-                peeked: false,
-                wait_hover_leave: false,
-                dragging: false,
-                drag_offset: (0, 0),
-            },
             watcher_handle: None,
             watcher_force_tx: None,
         }

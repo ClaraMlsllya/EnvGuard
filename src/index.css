@@ -1,13 +1,102 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-mono: "Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace;
+
+  /* Semantic surfaces & inks wired to adaptive CSS variables */
+  --color-canvas: var(--bg-canvas);
+  --color-canvas-prod: var(--bg-canvas-prod);
+  --color-surface: var(--bg-surface);
+  --color-surface-prod: var(--bg-surface-prod);
+  --color-recessed: var(--bg-recessed);
+  --color-recessed-prod: var(--bg-recessed-prod);
+  --color-elevated: var(--bg-elevated);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-hover);
+
+  --color-hairline: var(--border-hairline);
+  --color-hairline-strong: var(--border-strong);
+
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+  --color-ink-subtle: var(--text-subtle);
+
+  --shadow-card: var(--eg-shadow-card);
+  --shadow-control: var(--eg-shadow-control);
+  --shadow-popover: var(--eg-shadow-popover);
+  --shadow-modal: var(--eg-shadow-modal);
 }
 
 @layer base {
   :root {
+    color-scheme: light;
+
+    /* 4-Tier Porcelain Surface Ladder (Refero cool-blue neutral optics) */
+    --bg-canvas: #f7f8fb;
+    --bg-canvas-prod: #fff6f7;
+    --bg-surface: #ffffff;
+    --bg-surface-prod: #ffffff;
+    --bg-recessed: #eef0f6;
+    --bg-recessed-prod: #fcecef;
+    --bg-elevated: #ffffff;
+    --bg-subtle: rgba(12, 41, 126, 0.03);
+    --bg-hover: rgba(12, 41, 126, 0.055);
+
+    /* Cool-blue alpha hairlines */
+    --border-hairline: rgba(12, 41, 126, 0.085);
+    --border-strong: rgba(12, 26, 105, 0.16);
+
+    /* Ink hierarchy */
+    --text-primary: #0d0f15;
+    --text-secondary: #525769;
+    --text-muted: #6f7179;
+    --text-subtle: #8b90a2;
+
+    /* Optical 0.5px ring-shadows */
+    --eg-shadow-card: 0 1px 3px rgba(12, 41, 126, 0.065), 0 0 0 0.5px rgba(12, 41, 126, 0.06);
+    --eg-shadow-control: 0 1px 2px rgba(12, 41, 126, 0.08), 0 0 0 0.5px rgba(12, 41, 126, 0.07);
+    --eg-shadow-popover: 0 12px 30px -6px rgba(12, 41, 126, 0.17), 0 2px 8px -2px rgba(12, 41, 126, 0.08), 0 0 0 0.5px rgba(12, 41, 126, 0.1);
+    --eg-shadow-modal: 0 22px 52px -12px rgba(12, 26, 105, 0.25), 0 0 0 0.5px rgba(12, 41, 126, 0.1);
+
+    /* Precision motion timings */
+    --eg-duration-instant: 90ms;
+    --eg-duration-fast: 150ms;
+    --eg-duration-normal: 200ms;
+    --eg-ease-out: cubic-bezier(0, 0, 0.2, 1);
+  }
+
+  :root.dark {
     color-scheme: dark;
+
+    /* 4-Tier Obsidian Surface Ladder (Refero Dark × Linear hairlines) */
+    --bg-canvas: #101216;
+    --bg-canvas-prod: #160e11;
+    --bg-surface: #181a20;
+    --bg-surface-prod: #1d1216;
+    --bg-recessed: #121419;
+    --bg-recessed-prod: #140c0f;
+    --bg-elevated: #232630;
+    --bg-subtle: rgba(185, 201, 247, 0.04);
+    --bg-hover: rgba(185, 201, 247, 0.08);
+
+    /* Cool-blue alpha hairlines */
+    --border-hairline: rgba(222, 210, 241, 0.085);
+    --border-strong: rgba(185, 201, 247, 0.16);
+
+    /* Ink hierarchy */
+    --text-primary: #f5f7fc;
+    --text-secondary: #a8b0c6;
+    --text-muted: #7c849c;
+    --text-subtle: #5d657c;
+
+    /* Elevated top sheen + deep grounding shadow */
+    --eg-shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 2px 10px -4px rgba(0, 0, 0, 0.45);
+    --eg-shadow-control: 0 1px 0 rgba(255, 255, 255, 0.06) inset, 0 2px 6px rgba(0, 0, 0, 0.35);
+    --eg-shadow-popover: 0 18px 42px -8px rgba(0, 0, 0, 0.76), 0 0 0 0.5px rgba(185, 201, 247, 0.15);
+    --eg-shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.84), 0 0 0 0.5px rgba(185, 201, 247, 0.15);
   }
 
   html,
@@ -17,6 +106,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     text-rendering: geometricPrecision;
@@ -24,10 +115,21 @@
 
   .font-mono-code {
     font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 }
 
-/* Custom thin dark scrollbar */
+/* Tactile instant press feedback (90ms) */
+.pressable {
+  transition-property: background-color, border-color, color, box-shadow, transform, opacity;
+  transition-duration: var(--eg-duration-instant);
+  transition-timing-function: var(--eg-ease-out);
+}
+.pressable:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+/* Custom thin adaptive scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -36,18 +138,24 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(12, 41, 126, 0.16);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(12, 41, 126, 0.28);
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(185, 201, 247, 0.14);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(185, 201, 247, 0.26);
 }
 
-/* Production smooth breathing glow on main card (pure GPU-composited opacity, zero box-shadow repaint) */
+/* Production smooth breathing glow on hero card (pure GPU-composited opacity, zero box-shadow repaint) */
 @keyframes prod-glow-opacity {
   0%,
   100% {
-    opacity: 0.12;
+    opacity: 0.18;
   }
   50% {
     opacity: 0.92;
@@ -56,8 +164,18 @@
 
 .prod-card-pulse {
   position: relative;
-  border-color: rgba(255, 77, 77, 0.56);
-  box-shadow: 0 0 0 1px rgba(255, 77, 77, 0.35), 0 0 22px -6px rgba(255, 45, 45, 0.32);
+  border-color: rgba(225, 29, 72, 0.36);
+  box-shadow:
+    0 0 0 0.5px rgba(225, 29, 72, 0.18),
+    0 10px 28px -12px rgba(225, 29, 72, 0.22);
+}
+
+.dark .prod-card-pulse {
+  border-color: rgba(244, 63, 94, 0.48);
+  box-shadow:
+    0 1px 0 rgba(251, 113, 133, 0.08) inset,
+    0 0 0 0.5px rgba(244, 63, 94, 0.26),
+    0 10px 30px -12px rgba(244, 63, 94, 0.34);
 }
 
 .prod-card-pulse::before {
@@ -66,20 +184,35 @@
   inset: -1px;
   border-radius: inherit;
   pointer-events: none;
-  border: 1.5px solid rgba(255, 23, 68, 0.92);
-  box-shadow: 0 0 28px -4px rgba(255, 23, 68, 0.55);
+  border: 1.5px solid rgba(225, 29, 72, 0.72);
+  box-shadow: 0 0 22px -6px rgba(225, 29, 72, 0.35);
   will-change: opacity;
-  animation: prod-glow-opacity 2.4s ease-in-out infinite;
+  animation: prod-glow-opacity 2.6s ease-in-out infinite;
 }
 
-/* Hazard stripe bar for production mode */
+.dark .prod-card-pulse::before {
+  border-color: rgba(251, 113, 133, 0.85);
+  box-shadow: 0 0 26px -6px rgba(244, 63, 94, 0.55);
+}
+
+/* Refined rose hazard accent bar for production mode */
 .hazard-stripe {
   background: repeating-linear-gradient(
     -45deg,
-    rgba(255, 59, 59, 0.85),
-    rgba(255, 59, 59, 0.85) 8px,
-    rgba(95, 16, 16, 0.9) 8px,
-    rgba(95, 16, 16, 0.9) 16px
+    rgba(225, 29, 72, 0.92),
+    rgba(225, 29, 72, 0.92) 7px,
+    rgba(255, 228, 230, 0.95) 7px,
+    rgba(255, 228, 230, 0.95) 14px
+  );
+}
+
+.dark .hazard-stripe {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(244, 63, 94, 0.9),
+    rgba(244, 63, 94, 0.9) 7px,
+    rgba(76, 12, 26, 0.95) 7px,
+    rgba(76, 12, 26, 0.95) 14px
   );
 }
 
@@ -107,49 +240,8 @@
   animation: shake-x 0.32s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
-/* Elegant expanding radar ring for production orb */
-@keyframes orb-radar {
-  0% {
-    transform: scale(0.96);
-    opacity: 0.72;
-  }
-  70% {
-    transform: scale(1.22);
-    opacity: 0;
-  }
-  100% {
-    transform: scale(1.22);
-    opacity: 0;
-  }
-}
-
-.orb-radar-ring {
-  will-change: transform, opacity;
-  animation: orb-radar 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-/* Subtle breathing dot for status indicator */
-@keyframes dot-breathe {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.55;
-    transform: scale(0.86);
-  }
-}
-
-.orb-dot-breathe {
-  will-change: transform, opacity;
-  animation: dot-breathe 2.6s ease-in-out infinite;
-}
-
-/* Pause all decorative infinite animations whenever window is hidden/collapsed/occluded */
+/* Pause all decorative infinite animations whenever window is hidden or occluded */
 .animations-paused .prod-card-pulse::before,
-.animations-paused .orb-radar-ring,
-.animations-paused .orb-dot-breathe,
 .animations-paused .animate-pulse {
   animation-play-state: paused !important;
 }
