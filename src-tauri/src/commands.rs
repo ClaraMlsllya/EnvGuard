@@ -1,6 +1,7 @@
 use crate::backup::{
-    count_backups, execute_rollback, list_backups, prepare_rollback, preview_backup_diff,
-    BackupDiffPreview, BackupItem, RollbackPreparation, RollbackResult,
+    count_backups, create_manual_backup, deduplicate_backups, delete_backup, execute_rollback,
+    list_backups, prepare_rollback, preview_backup_diff, BackupDiffPreview, BackupItem,
+    CreateBackupResult, RollbackPreparation, RollbackResult,
 };
 use crate::config::{
     default_config, find_laravel_roots, save_config, set_switch_password, verify_switch_password,
@@ -557,6 +558,7 @@ pub async fn cmd_run_config_clear(
 
 #[tauri::command]
 pub async fn cmd_list_backups(state: State<'_, Arc<AppState>>) -> Result<Vec<BackupItem>, String> {
+    let _guard = state.write_lock.lock().await;
     let (cfg, cfg_gen) = {
         let g = state.inner.lock().unwrap();
         let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
@@ -573,6 +575,101 @@ pub async fn cmd_list_backups(state: State<'_, Arc<AppState>>) -> Result<Vec<Bac
         }
     }
     Ok(items)
+}
+
+#[tauri::command]
+pub async fn cmd_create_manual_backup(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    note: Option<String>,
+) -> Result<CreateBackupResult, String> {
+    let _guard = state.write_lock.lock().await;
+    let (cfg, cfg_gen) = {
+        let g = state.inner.lock().unwrap();
+        let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
+        (cfg, g.config_gen)
+    };
+    let dir = state.data_dir.clone();
+    let cfg_exec = cfg.clone();
+    let (res, next_backup_count) = tokio::task::spawn_blocking(move || {
+        let res = create_manual_backup(&cfg_exec, &dir, note.as_deref());
+        let bcount = count_backups(&cfg_exec, &dir);
+        (res, bcount)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut g = state.inner.lock().unwrap();
+        if g.config_gen == cfg_gen {
+            g.backup_count = next_backup_count;
+        }
+    }
+    sync_side_effects_and_emit(&app);
+    res
+}
+
+#[tauri::command]
+pub async fn cmd_delete_backup(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    filename: String,
+) -> Result<(), String> {
+    let _guard = state.write_lock.lock().await;
+    let (cfg, cfg_gen) = {
+        let g = state.inner.lock().unwrap();
+        let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
+        (cfg, g.config_gen)
+    };
+    let dir = state.data_dir.clone();
+    let cfg_exec = cfg.clone();
+    let (res, next_backup_count) = tokio::task::spawn_blocking(move || {
+        let res = delete_backup(&cfg_exec, &dir, &filename);
+        let bcount = count_backups(&cfg_exec, &dir);
+        (res, bcount)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut g = state.inner.lock().unwrap();
+        if g.config_gen == cfg_gen {
+            g.backup_count = next_backup_count;
+        }
+    }
+    sync_side_effects_and_emit(&app);
+    res
+}
+
+#[tauri::command]
+pub async fn cmd_deduplicate_backups(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<usize, String> {
+    let _guard = state.write_lock.lock().await;
+    let (cfg, cfg_gen) = {
+        let g = state.inner.lock().unwrap();
+        let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
+        (cfg, g.config_gen)
+    };
+    let dir = state.data_dir.clone();
+    let cfg_exec = cfg.clone();
+    let (removed, next_backup_count) = tokio::task::spawn_blocking(move || {
+        let removed = deduplicate_backups(&cfg_exec, &dir);
+        let bcount = count_backups(&cfg_exec, &dir);
+        (removed, bcount)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    {
+        let mut g = state.inner.lock().unwrap();
+        if g.config_gen == cfg_gen {
+            g.backup_count = next_backup_count;
+        }
+    }
+    sync_side_effects_and_emit(&app);
+    Ok(removed)
 }
 
 #[tauri::command]

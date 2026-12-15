@@ -19,6 +19,8 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(80);
+const STARTUP_UPDATE_DELAY: Duration = Duration::from_secs(4);
+const PERIODIC_UPDATE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateInfo {
@@ -165,7 +167,7 @@ async fn run_check_update_inner(
     } else {
         *pending_state.pending.lock().await = None;
         *pending_state.cached_info.lock().await = None;
-        Ok(UpdateInfo {
+        let info = UpdateInfo {
             available: false,
             current_version,
             latest_version: None,
@@ -173,7 +175,9 @@ async fn run_check_update_inner(
             pub_date: None,
             release_url: build_release_url(None),
             can_auto_install,
-        })
+        };
+        let _ = app.emit_to("main", "update-available", &info);
+        Ok(info)
     }
 }
 
@@ -235,6 +239,19 @@ pub async fn cmd_install_update(
 
     let Some(update) = update_opt else {
         *pending_state.cached_info.lock().await = None;
+        let _ = app.emit_to(
+            "main",
+            "update-available",
+            &UpdateInfo {
+                available: false,
+                current_version: app.package_info().version.to_string(),
+                latest_version: None,
+                notes: None,
+                pub_date: None,
+                release_url: build_release_url(None),
+                can_auto_install: is_installed_edition(),
+            },
+        );
         return Err("当前已是最新版本。".to_string());
     };
 
@@ -425,31 +442,34 @@ pub fn cmd_open_release_page(version: Option<String>) -> Result<(), String> {
     }
 }
 
-/// Silently check for updates once shortly after startup when `auto_check_updates` is enabled.
-/// Network failures during background startup checks are intentionally silent.
+/// Silently check for updates shortly after startup and periodically every hour while resident
+/// when `auto_check_updates` is enabled. Network failures during background checks are silent.
 pub(crate) fn spawn_startup_update_check(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        let state = app.state::<Arc<AppState>>();
-        if state.exiting.load(Ordering::Relaxed) {
-            return;
+        tokio::time::sleep(STARTUP_UPDATE_DELAY).await;
+        loop {
+            let state = app.state::<Arc<AppState>>();
+            // Skip checks during transient exit/install state without terminating the loop,
+            // because UAC cancellation resets `exiting` back to `false`.
+            if !state.exiting.load(Ordering::SeqCst) {
+                let enabled = state
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .config
+                    .as_ref()
+                    .map(|c| c.auto_check_updates)
+                    .unwrap_or(true);
+                if enabled {
+                    let pending_state = app.state::<Arc<PendingUpdateState>>();
+                    let maybe_guard = pending_state.busy.try_lock();
+                    if let Ok(_guard) = maybe_guard {
+                        let _ = run_check_update_inner(&app, &pending_state).await;
+                    }
+                }
+            }
+            tokio::time::sleep(PERIODIC_UPDATE_INTERVAL).await;
         }
-        let enabled = state
-            .inner
-            .lock()
-            .unwrap()
-            .config
-            .as_ref()
-            .map(|c| c.auto_check_updates)
-            .unwrap_or(true);
-        if !enabled {
-            return;
-        }
-        let pending_state = app.state::<Arc<PendingUpdateState>>();
-        let Ok(_guard) = pending_state.busy.try_lock() else {
-            return;
-        };
-        let _ = run_check_update_inner(&app, &pending_state).await;
     });
 }
 

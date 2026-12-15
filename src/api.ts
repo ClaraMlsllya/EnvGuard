@@ -3,6 +3,7 @@ import type {
   AlertSettingsPayload,
   BackupDiffPreview,
   BackupItem,
+  CreateBackupResult,
   DetectResponse,
   EnvSnapshot,
   RollbackPreparation,
@@ -35,6 +36,11 @@ export const api = {
     }),
   runConfigClear: () => invoke<void>("cmd_run_config_clear"),
   listBackups: () => invoke<BackupItem[]>("cmd_list_backups"),
+  createManualBackup: (note: string | null) =>
+    invoke<CreateBackupResult>("cmd_create_manual_backup", { note }),
+  deleteBackup: (filename: string) =>
+    invoke<void>("cmd_delete_backup", { filename }),
+  deduplicateBackups: () => invoke<number>("cmd_deduplicate_backups"),
   previewBackup: (filename: string) =>
     invoke<BackupDiffPreview>("cmd_preview_backup", { filename }),
   prepareRollback: (filename: string) =>

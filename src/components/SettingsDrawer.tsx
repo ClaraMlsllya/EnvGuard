@@ -980,7 +980,7 @@ export function SettingsDrawer({
                   onChange={(e) => setAutoCheckUpdates(e.target.checked)}
                   className="accent-emerald-600 dark:accent-emerald-400"
                 />
-                <span>启动时自动检查 GitHub 新版本</span>
+                <span>自动检查 GitHub 新版本（启动及每小时静默复查）</span>
               </label>
             </div>
 

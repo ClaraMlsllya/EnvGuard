@@ -1,15 +1,37 @@
 use chrono::Local;
 use rand::RngCore;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime};
 use thiserror::Error;
 
 pub const MAX_ENV_BYTES: u64 = 2 * 1024 * 1024;
 pub const BACKUP_KEEP: usize = 20;
+pub const MANUAL_BACKUP_KEEP: usize = 50;
+pub const BACKUP_META_FILE: &str = ".meta.json";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackupMetaEntry {
+    #[serde(default)]
+    pub manual: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+pub type BackupMetaMap = BTreeMap<String, BackupMetaEntry>;
+
+#[derive(Debug, Clone)]
+pub struct ManualBackupOutcome {
+    pub path: PathBuf,
+    pub promoted_existing: bool,
+    pub updated_note: bool,
+    pub already_manual: bool,
+}
 
 #[derive(Debug, Clone)]
 pub struct ReadResult {
@@ -415,9 +437,80 @@ pub fn backup_folder_for_project(data_dir: &Path, project_name: &str, project_pa
         .join(format!("{}-{}", safe_name(project_name), path_hash))
 }
 
-fn prune_backups(folder: &Path) {
+/// Validate a single-segment `.env.*` backup filename, rejecting traversal, path separators,
+/// Windows ADS (`:`), and NUL bytes.
+pub fn validate_backup_filename(filename: &str) -> Result<(), String> {
+    if filename.is_empty()
+        || !filename.starts_with(".env.")
+        || filename.contains('/')
+        || filename.contains('\\')
+        || filename.contains("..")
+        || filename.contains(':')
+        || filename.contains('\0')
+    {
+        return Err("无效的备份文件名".to_string());
+    }
+    let mut comps = Path::new(filename).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => Ok(()),
+        _ => Err("无效的备份文件名".to_string()),
+    }
+}
+
+/// Fail-closed metadata loader: returns empty map ONLY when `.meta.json` does not exist;
+/// retries briefly on transient Windows `PermissionDenied` locks; returns `Err` on any other
+/// I/O or JSON parse error so callers never wipe manual notes or misclassify manual snapshots.
+pub fn try_load_backup_meta(folder: &Path) -> Result<BackupMetaMap, String> {
+    let meta_path = folder.join(BACKUP_META_FILE);
+    let mut last_err: Option<io::Error> = None;
+
+    for attempt in 0..4 {
+        match fs::read_to_string(&meta_path) {
+            Ok(text) => {
+                return serde_json::from_str::<BackupMetaMap>(&text)
+                    .map_err(|e| format!("备份元数据损坏（.meta.json）：{}", e));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Ok(BackupMetaMap::new());
+            }
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
+                last_err = Some(e);
+                if attempt < 3 {
+                    thread::sleep(Duration::from_millis(50));
+                }
+            }
+            Err(e) => {
+                return Err(format!("读取备份元数据失败：{}", e));
+            }
+        }
+    }
+
+    Err(format!(
+        "备份元数据被占用，请稍后重试：{}",
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+/// Read-only best-effort metadata loader for UI listing. Mutating paths MUST use `try_load_backup_meta`.
+pub fn load_backup_meta(folder: &Path) -> BackupMetaMap {
+    try_load_backup_meta(folder).unwrap_or_default()
+}
+
+pub fn save_backup_meta(folder: &Path, meta: &BackupMetaMap) -> Result<(), String> {
+    let meta_path = folder.join(BACKUP_META_FILE);
+    if meta.is_empty() {
+        if meta_path.exists() {
+            fs::remove_file(&meta_path).map_err(|e| format!("清理备份元数据失败：{}", e))?;
+        }
+        return Ok(());
+    }
+    let json = serde_json::to_string_pretty(meta).map_err(|e| e.to_string())?;
+    atomic_write(&meta_path, json.as_bytes()).map_err(|e| format!("保存备份元数据失败：{}", e))
+}
+
+pub fn list_backup_files_sorted(folder: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(folder) else {
-        return;
+        return Vec::new();
     };
     let mut files: Vec<PathBuf> = entries
         .filter_map(|e| e.ok().map(|entry| entry.path()))
@@ -434,9 +527,190 @@ fn prune_backups(folder: &Path) {
         let nb = b.file_name().and_then(|n| n.to_str()).unwrap_or("");
         nb.cmp(na)
     });
-    for old in files.into_iter().skip(BACKUP_KEEP) {
-        let _ = fs::remove_file(old);
+    files
+}
+
+fn ensure_backup_folder(folder: &Path, origin_key: Option<&str>) -> Result<(), String> {
+    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    if let Some(origin) = origin_key {
+        let origin_file = folder.join(".origin");
+        if !origin_file.exists() {
+            let _ = fs::write(&origin_file, format!("{}\n", origin));
+        }
     }
+    Ok(())
+}
+
+fn generate_unique_backup_path(folder: &Path) -> Result<PathBuf, String> {
+    let base = Local::now().format(".env.%Y%m%d-%H%M%S-%6f").to_string();
+    for index in 0..1000 {
+        let name = if index == 0 {
+            base.clone()
+        } else {
+            format!("{}-{}", base, index)
+        };
+        let path = folder.join(name);
+        if !path.exists() {
+            return Ok(path);
+        }
+    }
+    Err("无法生成备份文件名".to_string())
+}
+
+fn find_matching_backups(
+    folder: &Path,
+    meta: &BackupMetaMap,
+    data: &[u8],
+) -> (Option<PathBuf>, Option<PathBuf>) {
+    let target_len = data.len() as u64;
+    let mut matched_manual: Option<PathBuf> = None;
+    let mut matched_auto: Option<PathBuf> = None;
+
+    for path in list_backup_files_sorted(folder) {
+        let Ok(file_meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if file_meta.len() != target_len {
+            continue;
+        }
+        let Ok(existing_bytes) = fs::read(&path) else {
+            continue;
+        };
+        if existing_bytes.as_slice() != data {
+            continue;
+        }
+        let is_manual = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| meta.get(n))
+            .map(|m| m.manual)
+            .unwrap_or(false);
+        if is_manual {
+            if matched_manual.is_none() {
+                matched_manual = Some(path);
+                break;
+            }
+        } else if matched_auto.is_none() {
+            matched_auto = Some(path);
+        }
+    }
+
+    (matched_manual, matched_auto)
+}
+
+/// Remove only duplicate auto backups (matching a manual snapshot or a newer auto snapshot)
+/// without enforcing retention caps, matching `list_backups`'s `is_duplicate` semantics 1:1.
+pub fn deduplicate_auto_backups(folder: &Path) -> usize {
+    prune_backups_with_options(folder, false, None)
+}
+
+/// Deduplicate identical auto backups (keeping the newest unique copy and protecting manual
+/// snapshots) and enforce retention caps (`BACKUP_KEEP` for auto, `MANUAL_BACKUP_KEEP` for manual).
+/// Returns the number of removed backup files.
+pub fn prune_backups(folder: &Path) -> usize {
+    prune_backups_with_options(folder, true, None)
+}
+
+fn prune_backups_with_options(
+    folder: &Path,
+    enforce_retention: bool,
+    protected: Option<&str>,
+) -> usize {
+    // Fail-closed: if `.meta.json` cannot be read/parsed (locked or corrupted), skip pruning
+    // completely so manual snapshots are never misclassified or wiped.
+    let Ok(original_meta) = try_load_backup_meta(folder) else {
+        return 0;
+    };
+
+    let files = list_backup_files_sorted(folder);
+    if files.is_empty() {
+        let meta_path = folder.join(BACKUP_META_FILE);
+        if meta_path.exists() {
+            let _ = fs::remove_file(meta_path);
+        }
+        return 0;
+    }
+
+    let mut meta = original_meta.clone();
+
+    let mut manual_files = Vec::new();
+    let mut auto_files = Vec::new();
+    for path in files {
+        let is_manual = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| meta.get(n))
+            .map(|m| m.manual)
+            .unwrap_or(false);
+        if is_manual {
+            manual_files.push(path);
+        } else {
+            auto_files.push(path);
+        }
+    }
+
+    let mut removed = 0usize;
+    let mut seen_hashes: HashSet<String> = HashSet::new();
+    let mut kept_filenames: HashSet<String> = HashSet::new();
+
+    for (idx, path) in manual_files.into_iter().enumerate() {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        let is_protected = protected == Some(name.as_str());
+        if enforce_retention
+            && !is_protected
+            && idx >= MANUAL_BACKUP_KEEP
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+            meta.remove(&name);
+            continue;
+        }
+        if let Ok(bytes) = fs::read(&path) {
+            seen_hashes.insert(sha256_hex(&bytes));
+        }
+        kept_filenames.insert(name);
+    }
+
+    let mut kept_auto = 0usize;
+    for path in auto_files {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        let is_protected = protected == Some(name.as_str());
+        if let Ok(bytes) = fs::read(&path) {
+            let hash = sha256_hex(&bytes);
+            if !seen_hashes.insert(hash) && !is_protected && fs::remove_file(&path).is_ok() {
+                removed += 1;
+                meta.remove(&name);
+                continue;
+            }
+        }
+        if enforce_retention
+            && !is_protected
+            && kept_auto >= BACKUP_KEEP
+            && fs::remove_file(&path).is_ok()
+        {
+            removed += 1;
+            meta.remove(&name);
+            continue;
+        }
+        kept_auto += 1;
+        kept_filenames.insert(name);
+    }
+
+    meta.retain(|k, v| v.manual && kept_filenames.contains(k));
+    let meta_path = folder.join(BACKUP_META_FILE);
+    if meta != original_meta || (meta.is_empty() && meta_path.exists()) {
+        let _ = save_backup_meta(folder, &meta);
+    }
+
+    removed
 }
 
 pub fn backup(data_dir: &Path, project_name: &str, data: &[u8]) -> Result<PathBuf, String> {
@@ -456,17 +730,126 @@ pub fn backup_for_project(
     backup_to_folder(&folder, origin, data)
 }
 
-/// Write backup via a hidden temp file + fsync + read-back verification before publishing
-/// as `.env.*`, guaranteeing failed/partial writes never appear as valid rollback snapshots.
-fn backup_to_folder(folder: &Path, origin_key: Option<&str>, data: &[u8]) -> Result<PathBuf, String> {
-    fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-    if let Some(origin) = origin_key {
-        let origin_file = folder.join(".origin");
-        if !origin_file.exists() {
-            let _ = fs::write(&origin_file, format!("{}\n", origin));
+pub fn backup_manual_for_project(
+    data_dir: &Path,
+    project_name: &str,
+    project_path: &str,
+    data: &[u8],
+    note: Option<String>,
+) -> Result<ManualBackupOutcome, String> {
+    let folder = backup_folder_for_project(data_dir, project_name, project_path);
+    let norm = normalize_project_path_key(project_path);
+    let origin = if norm.is_empty() { None } else { Some(norm.as_str()) };
+    ensure_backup_folder(&folder, origin)?;
+
+    let mut meta = try_load_backup_meta(&folder)?;
+    let (matched_manual, matched_auto) = find_matching_backups(&folder, &meta, data);
+
+    if let Some(manual_path) = matched_manual {
+        let fname = manual_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "无效的快照文件名".to_string())?
+            .to_string();
+        let mut updated_note = false;
+        if note.is_some() {
+            let entry = meta
+                .entry(fname.clone())
+                .or_insert_with(|| BackupMetaEntry {
+                    manual: true,
+                    note: None,
+                });
+            entry.manual = true;
+            if entry.note != note {
+                entry.note = note;
+                save_backup_meta(&folder, &meta)?;
+                updated_note = true;
+            }
         }
+        prune_backups_with_options(&folder, true, Some(&fname));
+        return Ok(ManualBackupOutcome {
+            path: manual_path,
+            promoted_existing: false,
+            updated_note,
+            already_manual: true,
+        });
     }
 
+    if let Some(auto_path) = matched_auto {
+        let old_name = auto_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(String::from);
+        let final_path = match generate_unique_backup_path(&folder) {
+            Ok(new_path) if fs::rename(&auto_path, &new_path).is_ok() => new_path,
+            _ => auto_path,
+        };
+        if let Some(old) = old_name {
+            meta.remove(&old);
+        }
+        let fname = final_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "无效的快照文件名".to_string())?
+            .to_string();
+        meta.insert(
+            fname.clone(),
+            BackupMetaEntry {
+                manual: true,
+                note,
+            },
+        );
+        save_backup_meta(&folder, &meta)?;
+        prune_backups_with_options(&folder, true, Some(&fname));
+        return Ok(ManualBackupOutcome {
+            path: final_path,
+            promoted_existing: true,
+            updated_note: false,
+            already_manual: false,
+        });
+    }
+
+    let path = write_new_backup_file(&folder, data)?;
+    let fname = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "无效的快照文件名".to_string())?
+        .to_string();
+    meta.insert(
+        fname.clone(),
+        BackupMetaEntry {
+            manual: true,
+            note,
+        },
+    );
+    save_backup_meta(&folder, &meta)?;
+    prune_backups_with_options(&folder, true, Some(&fname));
+    Ok(ManualBackupOutcome {
+        path,
+        promoted_existing: false,
+        updated_note: false,
+        already_manual: false,
+    })
+}
+
+pub fn delete_backup_file(folder: &Path, filename: &str) -> Result<(), String> {
+    validate_backup_filename(filename)?;
+    let target = folder.join(filename);
+    if !target.is_file() {
+        return Err("找不到指定的备份文件".to_string());
+    }
+    fs::remove_file(&target).map_err(|e| format!("删除备份失败：{}", e))?;
+    if let Ok(mut meta) = try_load_backup_meta(folder) {
+        if meta.remove(filename).is_some() {
+            let _ = save_backup_meta(folder, &meta);
+        }
+    }
+    Ok(())
+}
+
+/// Write backup via a hidden temp file + fsync + read-back verification before publishing
+/// as `.env.*`, guaranteeing failed/partial writes never appear as valid rollback snapshots.
+fn write_new_backup_file(folder: &Path, data: &[u8]) -> Result<PathBuf, String> {
     let mut rand_bytes = [0u8; 4];
     rand::thread_rng().fill_bytes(&mut rand_bytes);
     let tmp = folder.join(format!(
@@ -516,10 +899,7 @@ fn backup_to_folder(folder: &Path, origin_key: Option<&str>, data: &[u8]) -> Res
             continue;
         }
         match fs::rename(&tmp, &path) {
-            Ok(()) => {
-                prune_backups(folder);
-                return Ok(path);
-            }
+            Ok(()) => return Ok(path),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => {
                 let _ = fs::remove_file(&tmp);
@@ -529,6 +909,52 @@ fn backup_to_folder(folder: &Path, origin_key: Option<&str>, data: &[u8]) -> Res
     }
     let _ = fs::remove_file(&tmp);
     Err("无法生成备份文件名".to_string())
+}
+
+/// Auto-backup with exact-content deduplication:
+/// - If `.meta.json` cannot be read/parsed, fail-closed: write a new snapshot without renaming
+///   or pruning any existing files so manual snapshots & notes are never risked.
+/// - If an identical manual snapshot exists, preserve it untouched without duplicating.
+/// - If an identical auto snapshot exists, bump its timestamp in place via rename.
+/// - Otherwise atomically write a new snapshot and prune duplicates/oldest entries.
+fn backup_to_folder(folder: &Path, origin_key: Option<&str>, data: &[u8]) -> Result<PathBuf, String> {
+    ensure_backup_folder(folder, origin_key)?;
+
+    let Ok(meta) = try_load_backup_meta(folder) else {
+        // Metadata temporarily locked or corrupted: safely save new snapshot without pruning.
+        return write_new_backup_file(folder, data);
+    };
+    let (matched_manual, matched_auto) = find_matching_backups(folder, &meta, data);
+
+    if let Some(manual_path) = matched_manual {
+        let protected = manual_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(String::from);
+        prune_backups_with_options(folder, true, protected.as_deref());
+        return Ok(manual_path);
+    }
+
+    if let Some(auto_path) = matched_auto {
+        let final_path = match generate_unique_backup_path(folder) {
+            Ok(new_path) if fs::rename(&auto_path, &new_path).is_ok() => new_path,
+            _ => auto_path,
+        };
+        let protected = final_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(String::from);
+        prune_backups_with_options(folder, true, protected.as_deref());
+        return Ok(final_path);
+    }
+
+    let path = write_new_backup_file(folder, data)?;
+    let protected = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(String::from);
+    prune_backups_with_options(folder, true, protected.as_deref());
+    Ok(path)
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -586,5 +1012,113 @@ mod tests {
         let wsl1 = backup_folder_for_project(dir.path(), "api", r"\\wsl.localhost\Ubuntu-22.04\home\u\Work\api");
         let wsl2 = backup_folder_for_project(dir.path(), "api", r"\\wsl.localhost\Ubuntu-22.04\home\u\work\api");
         assert_ne!(wsl1, wsl2);
+    }
+
+    #[test]
+    fn test_auto_backup_deduplicates_identical_contents() {
+        let dir = tempdir().unwrap();
+        for _ in 0..10 {
+            backup(dir.path(), "MyApp", b"DB_DATABASE=app_dev\n").unwrap();
+            backup(dir.path(), "MyApp", b"DB_DATABASE=app_prod\n").unwrap();
+        }
+        let folder = dir.path().join("backups").join("MyApp");
+        let files = list_backup_files_sorted(&folder);
+        assert_eq!(files.len(), 2);
+        // No `.meta.json` created when there are only auto backups
+        assert!(!folder.join(BACKUP_META_FILE).exists());
+    }
+
+    #[test]
+    fn test_manual_backup_protected_from_auto_prune_and_preserves_note() {
+        let dir = tempdir().unwrap();
+        let proj = r"D:\work\myapp";
+        let manual = backup_manual_for_project(
+            dir.path(),
+            "MyApp",
+            proj,
+            b"DB_DATABASE=pinned_baseline\n",
+            Some("支付联调前基线".to_string()),
+        )
+        .unwrap();
+        assert!(!manual.promoted_existing);
+        assert!(!manual.already_manual);
+        let manual_name = manual.path.file_name().unwrap().to_string_lossy().to_string();
+
+        // Repeated auto backup with the exact same bytes as the manual snapshot must keep manual intact
+        let auto_same = backup_for_project(
+            dir.path(),
+            "MyApp",
+            proj,
+            b"DB_DATABASE=pinned_baseline\n",
+        )
+        .unwrap();
+        assert_eq!(auto_same, manual.path);
+
+        // Fill more than BACKUP_KEEP distinct auto backups; manual snapshot must survive eviction
+        for idx in 0..(BACKUP_KEEP + 5) {
+            backup_for_project(
+                dir.path(),
+                "MyApp",
+                proj,
+                format!("DB_DATABASE=auto_{}\n", idx).as_bytes(),
+            )
+            .unwrap();
+        }
+
+        let folder = backup_folder_for_project(dir.path(), "MyApp", proj);
+        let files = list_backup_files_sorted(&folder);
+        assert_eq!(files.len(), BACKUP_KEEP + 1);
+        assert!(folder.join(&manual_name).is_file());
+        let meta = load_backup_meta(&folder);
+        assert_eq!(
+            meta.get(&manual_name).and_then(|m| m.note.as_deref()),
+            Some("支付联调前基线")
+        );
+    }
+
+    #[test]
+    fn test_corrupted_meta_is_fail_closed_and_filename_validation_blocks_ads() {
+        let dir = tempdir().unwrap();
+        let proj = r"D:\work\failclosed";
+        let folder = backup_folder_for_project(dir.path(), "MyApp", proj);
+        fs::create_dir_all(&folder).unwrap();
+
+        // Write 22 snapshots + a corrupted `.meta.json`
+        for idx in 0..22 {
+            fs::write(
+                folder.join(format!(".env.20261215-1000{:02}-000001", idx)),
+                format!("DB_DATABASE=v{}\n", idx).as_bytes(),
+            )
+            .unwrap();
+        }
+        let corrupt_payload = b"{not valid json";
+        fs::write(folder.join(BACKUP_META_FILE), corrupt_payload).unwrap();
+
+        // Prune & deduplicate must fail-closed (remove 0 files, never delete `.meta.json`)
+        assert_eq!(prune_backups(&folder), 0);
+        assert_eq!(deduplicate_auto_backups(&folder), 0);
+        assert_eq!(list_backup_files_sorted(&folder).len(), 22);
+        assert_eq!(fs::read(folder.join(BACKUP_META_FILE)).unwrap(), corrupt_payload);
+
+        // Manual backup must return Err rather than overwriting `.meta.json`
+        assert!(backup_manual_for_project(
+            dir.path(),
+            "MyApp",
+            proj,
+            b"DB_DATABASE=new\n",
+            Some("note".to_string()),
+        )
+        .is_err());
+        assert_eq!(fs::read(folder.join(BACKUP_META_FILE)).unwrap(), corrupt_payload);
+
+        // Auto backup still saves the new snapshot without pruning or wiping `.meta.json`
+        backup_for_project(dir.path(), "MyApp", proj, b"DB_DATABASE=auto_safe\n").unwrap();
+        assert_eq!(list_backup_files_sorted(&folder).len(), 23);
+        assert_eq!(fs::read(folder.join(BACKUP_META_FILE)).unwrap(), corrupt_payload);
+
+        // Filename validation blocks Windows ADS (`:`), NUL bytes, and traversal even via `delete_backup_file`
+        assert!(validate_backup_filename(".env.2026:stream").is_err());
+        assert!(validate_backup_filename(".env.bad\0name").is_err());
+        assert!(delete_backup_file(&folder, "../escape").is_err());
     }
 }

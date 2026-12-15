@@ -1,12 +1,14 @@
 use crate::config::{verify_switch_password, AppConfig};
 use crate::env_io::{
-    atomic_write_checked, backup_folder_for_project, backup_for_project, read_bytes, sha256_hex,
+    atomic_write_checked, backup_folder_for_project, backup_for_project,
+    backup_manual_for_project, deduplicate_auto_backups, delete_backup_file,
+    list_backup_files_sorted, load_backup_meta, read_bytes, sha256_hex, validate_backup_filename,
     IoError,
 };
 use crate::evaluator::{classify, display_value, normalize, parse_env, EnvLevel};
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -19,6 +21,20 @@ pub struct BackupItem {
     pub level: EnvLevel,
     pub badge: String,
     pub is_current_same: bool,
+    #[serde(default)]
+    pub is_manual: bool,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub is_duplicate: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateBackupResult {
+    pub filename: String,
+    pub promoted_existing: bool,
+    pub updated_note: bool,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,18 +71,6 @@ pub struct RollbackResult {
     pub invalid_password: bool,
     pub message: String,
     pub pre_rollback_backup: Option<String>,
-}
-
-fn validate_backup_filename(filename: &str) -> Result<(), String> {
-    if filename.is_empty()
-        || !filename.starts_with(".env.")
-        || filename.contains('/')
-        || filename.contains('\\')
-        || filename.contains("..")
-    {
-        return Err("无效的备份文件名".to_string());
-    }
-    Ok(())
 }
 
 fn resolve_backup_path(
@@ -129,48 +133,159 @@ pub fn count_backups(config: &AppConfig, data_dir: &Path) -> usize {
         .count()
 }
 
-pub fn list_backups(config: &AppConfig, data_dir: &Path) -> Vec<BackupItem> {
-    let project = &config.project;
-    let project_name = if project.name.trim().is_empty() {
+fn project_name_or_default(config: &AppConfig) -> &str {
+    if config.project.name.trim().is_empty() {
         "MyApp"
     } else {
-        project.name.as_str()
+        config.project.name.as_str()
+    }
+}
+
+fn sanitize_note(note: Option<&str>) -> Option<String> {
+    let raw = note?;
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.chars().take(80).collect())
+    }
+}
+
+pub fn create_manual_backup(
+    config: &AppConfig,
+    data_dir: &Path,
+    note: Option<&str>,
+) -> Result<CreateBackupResult, String> {
+    let project = &config.project;
+    let project_name = project_name_or_default(config);
+    let env_path = Path::new(&project.path).join(".env");
+    let current = read_bytes(&env_path);
+    if current.missing {
+        return Err("找不到当前 .env 文件，无法创建快照".to_string());
+    }
+    if let Some(err) = current.error {
+        return Err(format!("读取当前 .env 失败：{}", err));
+    }
+    let Some(bytes) = current.data else {
+        return Err("无法读取当前 .env 内容".to_string());
     };
+
+    let clean_note = sanitize_note(note);
+    let outcome =
+        backup_manual_for_project(data_dir, project_name, &project.path, &bytes, clean_note)?;
+    let filename = outcome
+        .path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_string();
+
+    let message = if outcome.already_manual {
+        if outcome.updated_note {
+            "当前 .env 已有相同手动快照，已更新备注".to_string()
+        } else {
+            "当前 .env 已存在相同的手动快照".to_string()
+        }
+    } else if outcome.promoted_existing {
+        "已将当前 .env 标记为手动快照".to_string()
+    } else {
+        "已保存当前 .env 手动快照".to_string()
+    };
+
+    Ok(CreateBackupResult {
+        filename,
+        promoted_existing: outcome.promoted_existing,
+        updated_note: outcome.updated_note,
+        message,
+    })
+}
+
+pub fn delete_backup(config: &AppConfig, data_dir: &Path, filename: &str) -> Result<(), String> {
+    validate_backup_filename(filename)?;
+    let project_name = project_name_or_default(config);
+    let folder = backup_folder_for_project(data_dir, project_name, &config.project.path);
+    delete_backup_file(&folder, filename)
+}
+
+pub fn deduplicate_backups(config: &AppConfig, data_dir: &Path) -> usize {
+    let project_name = project_name_or_default(config);
+    let folder = backup_folder_for_project(data_dir, project_name, &config.project.path);
+    deduplicate_auto_backups(&folder)
+}
+
+pub fn list_backups(config: &AppConfig, data_dir: &Path) -> Vec<BackupItem> {
+    let project = &config.project;
+    let project_name = project_name_or_default(config);
     let folder = backup_folder_for_project(data_dir, project_name, &project.path);
-    let Ok(entries) = fs::read_dir(&folder) else {
+    let paths = list_backup_files_sorted(&folder);
+    if paths.is_empty() {
         return Vec::new();
-    };
+    }
 
     let env_path = Path::new(&project.path).join(".env");
     let current_bytes = read_bytes(&env_path).data;
+    let meta_map = load_backup_meta(&folder);
 
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|entry| entry.path()))
-        .filter(|p| {
-            p.is_file()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|n| n.starts_with(".env."))
-                    .unwrap_or(false)
-        })
-        .collect();
+    struct LoadedBackup {
+        filename: String,
+        size_bytes: u64,
+        created_at: String,
+        is_manual: bool,
+        note: Option<String>,
+        bytes: Option<Vec<u8>>,
+    }
 
-    paths.sort_by(|a, b| {
-        let na = a.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let nb = b.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        nb.cmp(na)
-    });
+    // Pre-read files once so we can accurately flag legacy auto duplicates with the same rules as `prune_backups`.
+    let mut loaded: Vec<LoadedBackup> = Vec::with_capacity(paths.len());
+    let mut seen_hashes: HashSet<String> = HashSet::new();
 
-    let mut items = Vec::with_capacity(paths.len());
     for path in paths {
         let Some(filename) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
             continue;
         };
         let size_bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let created_at = format_backup_time(&filename, &path);
+        let (is_manual, note) = meta_map
+            .get(&filename)
+            .map(|m| (m.manual, m.note.clone()))
+            .unwrap_or((false, None));
+        let bytes = fs::read(&path).ok();
+        if is_manual {
+            if let Some(ref b) = bytes {
+                seen_hashes.insert(sha256_hex(b));
+            }
+        }
+        loaded.push(LoadedBackup {
+            filename,
+            size_bytes,
+            created_at,
+            is_manual,
+            note,
+            bytes,
+        });
+    }
 
-        match fs::read(&path) {
-            Ok(bytes) => {
+    let mut items = Vec::with_capacity(loaded.len());
+    for entry in loaded {
+        let LoadedBackup {
+            filename,
+            size_bytes,
+            created_at,
+            is_manual,
+            note,
+            bytes: bytes_opt,
+        } = entry;
+        match bytes_opt {
+            Some(bytes) => {
+                let is_duplicate = if is_manual {
+                    false
+                } else {
+                    !seen_hashes.insert(sha256_hex(&bytes))
+                };
                 let is_current_same = current_bytes
                     .as_ref()
                     .map(|curr| curr == &bytes)
@@ -186,6 +301,9 @@ pub fn list_backups(config: &AppConfig, data_dir: &Path) -> Vec<BackupItem> {
                         level: eval.level,
                         badge: eval.badge,
                         is_current_same,
+                        is_manual,
+                        note,
+                        is_duplicate,
                     });
                 } else {
                     items.push(BackupItem {
@@ -196,10 +314,13 @@ pub fn list_backups(config: &AppConfig, data_dir: &Path) -> Vec<BackupItem> {
                         level: EnvLevel::Error,
                         badge: "损坏/非UTF-8".to_string(),
                         is_current_same,
+                        is_manual,
+                        note,
+                        is_duplicate,
                     });
                 }
             }
-            Err(_) => {
+            None => {
                 items.push(BackupItem {
                     filename,
                     created_at,
@@ -208,6 +329,9 @@ pub fn list_backups(config: &AppConfig, data_dir: &Path) -> Vec<BackupItem> {
                     level: EnvLevel::Error,
                     badge: "不可读".to_string(),
                     is_current_same: false,
+                    is_manual,
+                    note,
+                    is_duplicate: false,
                 });
             }
         }
@@ -697,5 +821,125 @@ mod tests {
 
         let items = list_backups(&cfg, &data_dir);
         assert_eq!(items.len(), 1);
+    }
+
+    #[test]
+    fn test_manual_backup_promote_update_delete_and_legacy_dedup() {
+        let dir = tempdir().unwrap();
+        let proj_dir = dir.path().join("project");
+        let data_dir = dir.path().join("data");
+        fs::create_dir_all(&proj_dir).unwrap();
+        fs::write(proj_dir.join(".env"), b"DB_DATABASE=app_dev\nAPP_ENV=local\n").unwrap();
+
+        let mut cfg = default_config(&proj_dir.display().to_string());
+        cfg.project.name = "MyApp".into();
+
+        // Simulate legacy duplicate auto backup files on disk
+        let folder = backup_folder_for_project(&data_dir, "MyApp", &cfg.project.path);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join(".env.20261215-100001-000001"),
+            b"DB_DATABASE=app_dev\nAPP_ENV=local\n",
+        )
+        .unwrap();
+        fs::write(
+            folder.join(".env.20261215-100002-000001"),
+            b"DB_DATABASE=app_dev\nAPP_ENV=local\n",
+        )
+        .unwrap();
+        fs::write(
+            folder.join(".env.20261215-100003-000001"),
+            b"DB_DATABASE=app_prod\nAPP_ENV=production\n",
+        )
+        .unwrap();
+
+        let before = list_backups(&cfg, &data_dir);
+        assert_eq!(before.len(), 3);
+        assert_eq!(before.iter().filter(|i| i.is_duplicate).count(), 1);
+
+        let removed = deduplicate_backups(&cfg, &data_dir);
+        assert_eq!(removed, 1);
+        let after_dedup = list_backups(&cfg, &data_dir);
+        assert_eq!(after_dedup.len(), 2);
+        assert_eq!(after_dedup.iter().filter(|i| i.is_duplicate).count(), 0);
+
+        // Creating manual snapshot when identical auto backup exists promotes it without duplicating
+        let created = create_manual_backup(&cfg, &data_dir, Some("  联调\n支付前  ")).unwrap();
+        assert!(created.promoted_existing);
+        let list = list_backups(&cfg, &data_dir);
+        assert_eq!(list.len(), 2);
+        let pinned = list.iter().find(|i| i.filename == created.filename).unwrap();
+        assert!(pinned.is_manual);
+        assert_eq!(pinned.note.as_deref(), Some("联调 支付前"));
+
+        // Creating again with empty note keeps existing note intact
+        let same_empty = create_manual_backup(&cfg, &data_dir, Some("   ")).unwrap();
+        assert!(!same_empty.updated_note);
+        let list2 = list_backups(&cfg, &data_dir);
+        assert_eq!(
+            list2
+                .iter()
+                .find(|i| i.filename == created.filename)
+                .unwrap()
+                .note
+                .as_deref(),
+            Some("联调 支付前")
+        );
+
+        // Creating again with a new note updates the note in place
+        let updated = create_manual_backup(&cfg, &data_dir, Some("支付回归基线")).unwrap();
+        assert!(updated.updated_note);
+        assert_eq!(updated.filename, created.filename);
+
+        // Path traversal on delete must fail
+        assert!(delete_backup(&cfg, &data_dir, "../config.json").is_err());
+
+        // Delete manual snapshot and verify cleanup
+        delete_backup(&cfg, &data_dir, &created.filename).unwrap();
+        assert_eq!(list_backups(&cfg, &data_dir).len(), 1);
+    }
+
+    #[test]
+    fn test_deduplicate_only_removes_duplicates_not_unique_over_retention() {
+        let dir = tempdir().unwrap();
+        let proj_dir = dir.path().join("project");
+        let data_dir = dir.path().join("data");
+        fs::create_dir_all(&proj_dir).unwrap();
+        fs::write(proj_dir.join(".env"), b"DB_DATABASE=app_dev\n").unwrap();
+
+        let mut cfg = default_config(&proj_dir.display().to_string());
+        cfg.project.name = "MyApp".into();
+        let folder = backup_folder_for_project(&data_dir, "MyApp", &cfg.project.path);
+        fs::create_dir_all(&folder).unwrap();
+
+        // Create 22 unique backups (above BACKUP_KEEP=20) plus 2 exact duplicates
+        for idx in 0..22 {
+            fs::write(
+                folder.join(format!(".env.20261215-1100{:02}-000001", idx)),
+                format!("DB_DATABASE=unique_{}\n", idx).as_bytes(),
+            )
+            .unwrap();
+        }
+        fs::write(
+            folder.join(".env.20261215-100001-000001"),
+            b"DB_DATABASE=unique_0\n",
+        )
+        .unwrap();
+        fs::write(
+            folder.join(".env.20261215-100002-000001"),
+            b"DB_DATABASE=unique_1\n",
+        )
+        .unwrap();
+
+        let before = list_backups(&cfg, &data_dir);
+        assert_eq!(before.len(), 24);
+        assert_eq!(before.iter().filter(|i| i.is_duplicate).count(), 2);
+
+        // `deduplicate_backups` must remove ONLY the 2 duplicates, keeping all 22 unique files
+        let removed = deduplicate_backups(&cfg, &data_dir);
+        assert_eq!(removed, 2);
+        let after = list_backups(&cfg, &data_dir);
+        assert_eq!(after.len(), 22);
+        assert_eq!(after.iter().filter(|i| i.is_duplicate).count(), 0);
     }
 }

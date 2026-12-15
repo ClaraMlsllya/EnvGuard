@@ -61,6 +61,10 @@ export function App() {
   );
   const toastTimer = useRef<number | null>(null);
   const prevWindowModeRef = useRef<WindowMode | null>(null);
+  const installingUpdateRef = useRef(false);
+  installingUpdateRef.current = installingUpdate;
+  const updateInfoRef = useRef<UpdateInfo | null>(null);
+  updateInfoRef.current = updateInfo;
 
   const showToast = useCallback(
     (text: string, kind: ToastPayload["kind"] = "info") => {
@@ -121,7 +125,12 @@ export function App() {
     });
     const unlistenUpdate = listen<UpdateInfo>("update-available", (event) => {
       if (event.payload.available) {
+        updateInfoRef.current = event.payload;
         setUpdateInfo(event.payload);
+      } else {
+        updateInfoRef.current = null;
+        setUpdateInfo(null);
+        setUpdateModalOpen(false);
       }
     });
     const unlistenUpdateProgress = listen<UpdateProgressPayload>(
@@ -155,7 +164,9 @@ export function App() {
     if (prevWindowModeRef.current === "dashboard" && mode === "flyout") {
       setConfirmData(null);
       setBackupsOpen(false);
-      setUpdateModalOpen(false);
+      if (!installingUpdateRef.current) {
+        setUpdateModalOpen(false);
+      }
       setThemePreview(null);
       if (snapshot?.initialized) {
         setSettingsOpen(false);
@@ -216,8 +227,12 @@ export function App() {
     try {
       await api.installUpdate();
     } catch (err) {
-      setUpdateError(String(err));
+      const msg = String(err);
+      setUpdateError(msg);
       setInstallingUpdate(false);
+      if (!updateInfoRef.current?.available) {
+        showToast(msg, "info");
+      }
     }
   };
 
@@ -287,7 +302,9 @@ export function App() {
         setConfirmData({
           mode: "rollback",
           title: "回滚至生产环境备份",
-          subtitle: `备份快照 ${item.created_at}`,
+          subtitle: item.note
+            ? `${item.note} · ${item.created_at}`
+            : `备份快照 ${item.created_at}`,
           currentDb: prep.current_db,
           targetDb: prep.target_db,
           snapshotHash: prep.snapshot_hash,
@@ -382,8 +399,19 @@ export function App() {
         <FlyoutView
           snapshot={snapshot}
           toast={toast}
+          updateVersion={
+            updateInfo?.available ? updateInfo.latest_version : null
+          }
           onSnapshotUpdated={setSnapshot}
           onShowToast={showToast}
+          onOpenUpdateInDashboard={() => {
+            setUpdateError("");
+            if (!installingUpdate) {
+              setUpdateProgress(null);
+            }
+            setUpdateModalOpen(true);
+            void api.showDashboard();
+          }}
           onExpandDashboard={() => void api.showDashboard()}
           onOpenSettingsInDashboard={() => {
             setSettingsOpen(true);
@@ -402,6 +430,9 @@ export function App() {
   const isDev = snapshot.level === "dev";
   const isError = snapshot.level === "error";
   const canSwitch = snapshot.initialized && !snapshot.busy && !isError;
+  const updateModalVisible =
+    updateModalOpen &&
+    Boolean(updateInfo?.available && updateInfo.latest_version);
 
   const ambientBg = isDarkTheme
     ? isProd
@@ -456,6 +487,9 @@ export function App() {
         }
         onOpenUpdate={() => {
           setUpdateError("");
+          if (!installingUpdate) {
+            setUpdateProgress(null);
+          }
           setUpdateModalOpen(true);
         }}
         onToggleTopmost={() => void api.toggleTopmost()}
@@ -525,7 +559,7 @@ export function App() {
               popoverDisabled={
                 settingsOpen ||
                 backupsOpen ||
-                updateModalOpen ||
+                updateModalVisible ||
                 Boolean(confirmData)
               }
               onSnapshotUpdated={setSnapshot}
@@ -873,15 +907,16 @@ export function App() {
       <BackupDrawer
         open={backupsOpen}
         busy={snapshot.busy}
-        escapeDisabled={Boolean(confirmData) || updateModalOpen}
+        escapeDisabled={Boolean(confirmData) || updateModalVisible}
         onClose={() => setBackupsOpen(false)}
         onRequestRollback={(item) => void handleRequestRollback(item)}
+        onNotify={(text, kind) => showToast(text, kind)}
       />
 
       <SettingsDrawer
         open={settingsOpen}
         firstRun={!snapshot.initialized}
-        escapeDisabled={updateModalOpen}
+        escapeDisabled={updateModalVisible}
         snapshot={snapshot}
         checkingUpdate={checkingUpdate}
         onCheckUpdate={() => void handleManualCheckUpdate()}
@@ -899,7 +934,7 @@ export function App() {
       />
 
       <UpdateModal
-        info={updateModalOpen ? updateInfo : null}
+        info={updateModalVisible ? updateInfo : null}
         installing={installingUpdate}
         progress={updateProgress}
         errorText={updateError}

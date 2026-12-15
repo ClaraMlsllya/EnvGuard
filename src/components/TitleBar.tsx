@@ -1,5 +1,5 @@
 import {
-  ArrowUpCircle,
+  ArrowUp,
   History,
   Minus,
   Pin,
@@ -71,10 +71,10 @@ export function TitleBar({
             onClick={onOpenUpdate}
             disabled={busy}
             title={`发现新版本 v${updateVersion}，点击查看更新`}
-            className="pressable h-7 px-2 mr-0.5 rounded-md bg-sky-500/10 hover:bg-sky-500/18 dark:bg-sky-500/18 dark:hover:bg-sky-500/28 disabled:opacity-45 border border-sky-500/30 dark:border-sky-400/35 text-sky-700 dark:text-sky-200 flex items-center gap-1 text-[11px] font-medium tabular-nums cursor-pointer shrink-0 whitespace-nowrap"
+            className="pressable h-7 px-2 mr-0.5 rounded-full bg-sky-500/12 hover:bg-sky-500/20 dark:bg-sky-500/20 dark:hover:bg-sky-500/30 disabled:opacity-45 border border-sky-500/35 dark:border-sky-400/45 text-sky-700 dark:text-sky-200 flex items-center gap-1 text-[12px] font-medium cursor-pointer shrink-0 whitespace-nowrap"
           >
-            <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>v{updateVersion}</span>
+            <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+            <span>更新</span>
           </button>
         )}
         {initialized && (
@@ -99,15 +99,14 @@ export function TitleBar({
               type="button"
               onClick={onOpenBackups}
               disabled={busy}
-              title="自动备份与一键回滚"
-              className="pressable relative h-7 w-8 rounded-md flex items-center justify-center shrink-0 text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-40 cursor-pointer"
+              title={
+                backupCount > 0
+                  ? `备份与回滚（已保存 ${backupCount} 份快照）`
+                  : "备份与回滚"
+              }
+              className="pressable h-7 w-8 rounded-md flex items-center justify-center shrink-0 text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-40 cursor-pointer"
             >
               <History className="w-4 h-4" />
-              {backupCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-recessed dark:bg-elevated border border-hairline text-[10px] leading-[13px] text-center text-ink-secondary font-medium tabular-nums">
-                  {backupCount > 99 ? "99" : backupCount}
-                </span>
-              )}
             </button>
 
             <button

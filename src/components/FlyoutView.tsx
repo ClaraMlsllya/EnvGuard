@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import {
   AlertTriangle,
   ArrowRight,
+  ArrowUp,
   Check,
   Copy,
   Database,
@@ -38,8 +39,10 @@ interface InlineProdConfirm {
 interface FlyoutViewProps {
   snapshot: EnvSnapshot;
   toast: ToastPayload | null;
+  updateVersion: string | null;
   onSnapshotUpdated: (next: EnvSnapshot) => void;
   onShowToast: (text: string, kind?: ToastPayload["kind"]) => void;
+  onOpenUpdateInDashboard: () => void;
   onExpandDashboard: () => void;
   onOpenSettingsInDashboard: () => void;
   onOpenBackupsInDashboard: () => void;
@@ -85,8 +88,10 @@ function normalizeWidgetMode(mode: string | undefined, enabled: boolean): Widget
 export function FlyoutView({
   snapshot,
   toast,
+  updateVersion,
   onSnapshotUpdated,
   onShowToast,
+  onOpenUpdateInDashboard,
   onExpandDashboard,
   onOpenSettingsInDashboard,
   onOpenBackupsInDashboard,
@@ -386,13 +391,15 @@ export function FlyoutView({
 
         {/* Magpie-Style Header Bar with Sentinel Owl Emblem */}
         <div className="px-3.5 py-2.5 border-b border-hairline bg-surface/90 dark:bg-surface/65 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             <OwlBadge level={snapshot.level} size={20} />
-            <span className="text-[14px] font-bold tracking-tight text-ink shrink-0">
-              EnvGuard
-            </span>
+            {!(updateVersion && snapshot.project_name) && (
+              <span className="text-[14px] font-bold tracking-tight text-ink shrink-0">
+                EnvGuard
+              </span>
+            )}
             <span
-              className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 leading-none ${
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 whitespace-nowrap leading-none ${
                 isProd
                   ? "bg-rose-500/12 text-rose-700 border-rose-500/30 dark:bg-rose-500/18 dark:text-rose-300 dark:border-rose-400/40"
                   : isDev
@@ -415,6 +422,18 @@ export function FlyoutView({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            {updateVersion && (
+              <button
+                type="button"
+                onClick={onOpenUpdateInDashboard}
+                disabled={snapshot.busy}
+                title={`发现新版本 v${updateVersion}，点击查看更新`}
+                className="pressable h-7 px-2 mr-0.5 rounded-full bg-sky-500/12 hover:bg-sky-500/20 dark:bg-sky-500/20 dark:hover:bg-sky-500/30 disabled:opacity-45 border border-sky-500/35 dark:border-sky-400/45 text-sky-700 dark:text-sky-200 flex items-center gap-1 text-[12px] font-medium shrink-0 whitespace-nowrap cursor-pointer"
+              >
+                <ArrowUp className="w-3.5 h-3.5 shrink-0" />
+                <span>更新</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void api.refreshNow()}
@@ -429,15 +448,14 @@ export function FlyoutView({
               <button
                 type="button"
                 onClick={onOpenBackupsInDashboard}
-                title="自动备份与回滚"
-                className="pressable relative h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
+                title={
+                  snapshot.backup_count > 0
+                    ? `备份与回滚（已保存 ${snapshot.backup_count} 份快照）`
+                    : "备份与回滚"
+                }
+                className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
               >
                 <History className="w-4 h-4" />
-                {snapshot.backup_count > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-recessed dark:bg-elevated border border-hairline text-[10px] leading-[13px] text-center text-ink-secondary font-semibold tabular-nums">
-                    {snapshot.backup_count > 99 ? "99" : snapshot.backup_count}
-                  </span>
-                )}
               </button>
             )}
             <button

@@ -164,6 +164,16 @@ export interface BackupItem {
   level: EnvLevel;
   badge: string;
   is_current_same: boolean;
+  is_manual: boolean;
+  note: string | null;
+  is_duplicate: boolean;
+}
+
+export interface CreateBackupResult {
+  filename: string;
+  promoted_existing: boolean;
+  updated_note: boolean;
+  message: string;
 }
 
 export interface BackupDiffPreview {
