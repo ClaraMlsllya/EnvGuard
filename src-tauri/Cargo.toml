@@ -1,6 +1,6 @@
 [package]
 name = "envguard"
-version = "0.2.0"
+version = "0.2.1"
 description = "Laravel .env environment monitor and safe switcher"
 authors = ["EnvGuard"]
 edition = "2021"

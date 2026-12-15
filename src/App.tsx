@@ -434,8 +434,13 @@ export function App() {
       }`}
       style={{ backgroundImage: ambientBg }}
     >
-      {/* Refined Top Hazard Accent in Production */}
-      {isProd && <div className="h-[3px] w-full hazard-stripe shrink-0" />}
+      {/* Refined Top Hazard Accent in Production (absolute overlay so toggling never shifts layout) */}
+      {isProd && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 left-0 right-0 z-20 h-[3px] hazard-stripe"
+        />
+      )}
 
       {/* Minimalist Frameless TitleBar */}
       <TitleBar
@@ -464,7 +469,7 @@ export function App() {
       <main className="flex-1 flex flex-col p-3.5 gap-2.5 min-h-0">
         {/* Bento 1: Hero Status & Recessed Dual-DB Switcher */}
         <section
-          className={`rounded-[14px] p-4 border transition-all duration-200 space-y-3.5 shrink-0 ${
+          className={`rounded-[14px] p-4 border transition-[background-color,border-color,box-shadow] duration-200 space-y-3.5 shrink-0 ${
             isProd
               ? "bg-surface-prod border-rose-500/40 dark:border-rose-500/50 prod-card-pulse"
               : "bg-surface border-transparent shadow-card dark:border-hairline"
@@ -540,7 +545,7 @@ export function App() {
               type="button"
               disabled={!canSwitch}
               onClick={() => void handleSwitchClick("dev")}
-              className={`pressable rounded-lg px-3 py-2.5 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isDev
                   ? "bg-surface border border-emerald-500/40 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:shadow-[0_6px_18px_-8px_rgba(16,185,129,0.5),inset_0_1px_0_rgba(52,211,153,0.2)]"
                   : "bg-transparent border border-transparent hover:bg-surface/70 dark:hover:bg-hover"
@@ -580,7 +585,7 @@ export function App() {
               type="button"
               disabled={!canSwitch}
               onClick={() => void handleSwitchClick("prod")}
-              className={`pressable rounded-lg px-3 py-2.5 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isProd
                   ? "bg-gradient-to-br from-rose-500 to-rose-600 border border-rose-600/85 shadow-[0_6px_18px_-6px_rgba(225,29,72,0.48)] dark:from-rose-500/24 dark:to-rose-500/18 dark:border-rose-400/50 dark:shadow-[0_6px_20px_-8px_rgba(244,63,94,0.58),inset_0_1px_0_rgba(251,113,133,0.22)]"
                   : "bg-transparent border border-transparent hover:bg-rose-500/[0.08] dark:hover:bg-rose-500/10"

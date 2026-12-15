@@ -62,7 +62,7 @@ export const api = {
   showDashboard: () => invoke<void>("cmd_show_dashboard"),
   hideToTaskbar: () => invoke<void>("cmd_hide_to_taskbar"),
   resizeFlyout: (logicalHeight: number) =>
-    invoke<void>("cmd_resize_flyout", { logicalHeight }),
+    invoke<number | null>("cmd_resize_flyout", { logicalHeight }),
   setFlyoutBlurLock: (locked: boolean) =>
     invoke<void>("cmd_set_flyout_blur_lock", { locked }),
   hideToTray: () => invoke<void>("cmd_hide_to_tray"),

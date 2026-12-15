@@ -46,10 +46,10 @@ interface FlyoutViewProps {
 }
 
 const TOP_BAR_STYLES: Record<EnvLevel, string> = {
-  dev: "h-[2px] bg-emerald-500/70 dark:bg-emerald-400/65",
+  dev: "h-[3px] bg-emerald-500/75 dark:bg-emerald-400/70",
   prod: "h-[3px] hazard-stripe",
-  unknown: "h-[2px] bg-amber-500/80 dark:bg-amber-400/75",
-  error: "h-[2px] bg-slate-400/60 dark:bg-white/25",
+  unknown: "h-[3px] bg-amber-500/80 dark:bg-amber-400/75",
+  error: "h-[3px] bg-slate-400/60 dark:bg-white/25",
 };
 
 const QUICK_ALERT_MODES: ReadonlyArray<{
@@ -104,10 +104,12 @@ export function FlyoutView({
   const [copied, setCopied] = useState(false);
   const [alertUpdating, setAlertUpdating] = useState(false);
   const [widgetUpdating, setWidgetUpdating] = useState(false);
+  const [needsScroll, setNeedsScroll] = useState(false);
 
   const contentRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const lastReportedHeightRef = useRef<number>(0);
+  const resizeSeqRef = useRef<number>(0);
 
   const isProd = snapshot.level === "prod";
   const isDev = snapshot.level === "dev";
@@ -185,17 +187,40 @@ export function FlyoutView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [inlineConfirm, submitting, closeInlineConfirm]);
 
-  // Measure actual rendered height and keep native flyout window snapped cleanly
+  // Measure actual rendered height and keep native flyout window snapped cleanly.
+  // Only enable scrolling when the Rust backend reports that the target monitor's real
+  // work area clamped the flyout below measured content height (single source of truth).
   useLayoutEffect(() => {
     const el = contentRef.current;
-    if (!el || !snapshot.main_visible) return;
+    if (!el || !snapshot.main_visible) {
+      lastReportedHeightRef.current = 0;
+      resizeSeqRef.current += 1;
+      setNeedsScroll(false);
+      return;
+    }
+
+    let disposed = false;
 
     const reportHeight = () => {
-      const measured = Math.ceil(el.getBoundingClientRect().height);
+      // +2px accounts for the outer shell's 1px top & 1px bottom border
+      const measured =
+        Math.ceil(Math.max(el.getBoundingClientRect().height, el.scrollHeight)) + 2;
       if (measured < 180) return;
       if (Math.abs(measured - lastReportedHeightRef.current) >= 1) {
         lastReportedHeightRef.current = measured;
-        void api.resizeFlyout(measured);
+        const seq = ++resizeSeqRef.current;
+        void api
+          .resizeFlyout(measured)
+          .then((appliedH) => {
+            if (disposed || seq !== resizeSeqRef.current || appliedH === null) {
+              return;
+            }
+            setNeedsScroll(measured > appliedH + 1);
+          })
+          .catch(() => {
+            if (disposed || seq !== resizeSeqRef.current) return;
+            setNeedsScroll(measured > window.innerHeight + 2);
+          });
       }
     };
 
@@ -206,14 +231,11 @@ export function FlyoutView({
       reportHeight();
     });
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [
-    snapshot.main_visible,
-    Boolean(inlineConfirm),
-    snapshot.config_cached,
-    snapshot.risk_warnings.length,
-    snapshot.level,
-  ]);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [snapshot.main_visible]);
 
   const handleSwitch = async (kind: "dev" | "prod") => {
     if (!canSwitch || submitting || switchingRef.current) return;
@@ -349,15 +371,16 @@ export function FlyoutView({
   const debugWarn = snapshot.risk_warnings.some((r) => r.includes("APP_DEBUG"));
 
   return (
-    <div className="w-full h-full bg-canvas text-ink overflow-x-hidden overflow-y-auto select-none">
-      <div
-        ref={contentRef}
-        className={`relative w-full flex flex-col border ${
-          isProd
-            ? "bg-canvas-prod border-rose-500/32 dark:border-rose-500/42"
-            : "bg-canvas border-hairline-strong"
-        }`}
-      >
+    <div
+      className={`relative w-full h-full flex flex-col border text-ink overflow-x-hidden select-none ${
+        needsScroll ? "overflow-y-auto" : "overflow-y-hidden"
+      } ${
+        isProd
+          ? "bg-canvas-prod border-rose-500/32 dark:border-rose-500/42"
+          : "bg-canvas border-hairline-strong"
+      }`}
+    >
+      <div ref={contentRef} className="relative w-full flex flex-col shrink-0">
         {/* Top Status Accent (restrained hairline in dev, hazard bar in prod) */}
         <div className={`w-full shrink-0 ${TOP_BAR_STYLES[snapshot.level]}`} />
 
@@ -442,7 +465,7 @@ export function FlyoutView({
               type="button"
               disabled={!canSwitch || submitting || switching}
               onClick={() => void handleSwitch("dev")}
-              className={`pressable rounded-lg px-2.5 py-2 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`rounded-lg px-2.5 py-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isDev
                   ? "bg-surface border border-emerald-500/40 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:shadow-[inset_0_1px_0_rgba(52,211,153,0.2)]"
                   : "bg-transparent border border-transparent hover:bg-surface/70 dark:hover:bg-hover"
@@ -478,7 +501,7 @@ export function FlyoutView({
               type="button"
               disabled={!canSwitch || submitting || switching}
               onClick={() => void handleSwitch("prod")}
-              className={`pressable rounded-lg px-2.5 py-2 text-left cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`rounded-lg px-2.5 py-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isProd
                   ? "bg-gradient-to-br from-rose-500 to-rose-600 border border-rose-600/85 shadow-[0_4px_12px_rgba(225,29,72,0.28)] dark:from-rose-500/24 dark:to-rose-500/18 dark:border-rose-400/50 dark:shadow-[inset_0_1px_0_rgba(251,113,133,0.22)]"
                   : "bg-transparent border border-transparent hover:bg-rose-500/[0.08] dark:hover:bg-rose-500/10"
