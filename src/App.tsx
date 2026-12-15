@@ -6,7 +6,6 @@ import {
   Copy,
   Database,
   FolderOpen,
-  Lock,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -16,6 +15,7 @@ import { api } from "./api";
 import { AlertQuickControl } from "./components/AlertQuickControl";
 import { BackupDrawer } from "./components/BackupDrawer";
 import { ConfirmModal, type ConfirmModalData } from "./components/ConfirmModal";
+import { EnvSegmentedSwitch } from "./components/EnvSegmentedSwitch";
 import { FlyoutView } from "./components/FlyoutView";
 import { SettingsDrawer } from "./components/SettingsDrawer";
 import { TitleBar } from "./components/TitleBar";
@@ -567,95 +567,16 @@ export function App() {
             />
           </div>
 
-          {/* Recessed Dual-DB Segmented Switcher (concentric 12px outer / 8px inner) */}
-          <div
-            className={`rounded-xl p-1 border grid grid-cols-2 gap-1 ${
-              isProd
-                ? "bg-recessed-prod border-rose-500/15 dark:border-hairline"
-                : "bg-recessed border-hairline"
-            }`}
-          >
-            <button
-              type="button"
-              disabled={!canSwitch}
-              onClick={() => void handleSwitchClick("dev")}
-              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                isDev
-                  ? "bg-surface border border-emerald-500/40 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:shadow-[0_6px_18px_-8px_rgba(16,185,129,0.5),inset_0_1px_0_rgba(52,211,153,0.2)]"
-                  : "bg-transparent border border-transparent hover:bg-surface/70 dark:hover:bg-hover"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span
-                  className={`text-[14px] font-semibold ${
-                    isDev
-                      ? "text-emerald-700 dark:text-emerald-300"
-                      : "text-ink-secondary"
-                  }`}
-                >
-                  开发环境
-                </span>
-                <span
-                  className={`w-2 h-2 rounded-full transition-opacity duration-150 ${
-                    isDev
-                      ? "bg-emerald-500 dark:bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.7)] opacity-100"
-                      : "bg-ink-subtle/40 opacity-40"
-                  }`}
-                />
-              </div>
-              <div
-                title={snapshot.dev_db}
-                className={`mt-1 font-mono-code text-[12px] truncate ${
-                  isDev
-                    ? "text-emerald-700/85 dark:text-emerald-200/90"
-                    : "text-ink-subtle"
-                }`}
-              >
-                {snapshot.dev_db || "未配置开发库"}
-              </div>
-            </button>
-
-            <button
-              type="button"
-              disabled={!canSwitch}
-              onClick={() => void handleSwitchClick("prod")}
-              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                isProd
-                  ? "bg-gradient-to-br from-rose-500 to-rose-600 border border-rose-600/85 shadow-[0_6px_18px_-6px_rgba(225,29,72,0.48)] dark:from-rose-500/24 dark:to-rose-500/18 dark:border-rose-400/50 dark:shadow-[0_6px_20px_-8px_rgba(244,63,94,0.58),inset_0_1px_0_rgba(251,113,133,0.22)]"
-                  : "bg-transparent border border-transparent hover:bg-rose-500/[0.08] dark:hover:bg-rose-500/10"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span
-                  className={`text-[14px] font-semibold flex items-center gap-1.5 ${
-                    isProd
-                      ? "text-white dark:text-rose-300"
-                      : "text-ink-secondary"
-                  }`}
-                >
-                  <Lock className="w-3.5 h-3.5 opacity-85" />
-                  <span>生产环境</span>
-                </span>
-                <span
-                  className={`w-2 h-2 rounded-full transition-opacity duration-150 ${
-                    isProd
-                      ? "bg-white dark:bg-rose-400 shadow-[0_0_8px_rgba(255,255,255,0.85)] dark:shadow-[0_0_8px_rgba(244,63,94,0.9)] opacity-100"
-                      : "bg-ink-subtle/40 opacity-40"
-                  }`}
-                />
-              </div>
-              <div
-                title={snapshot.prod_db}
-                className={`mt-1 font-mono-code text-[12px] truncate ${
-                  isProd
-                    ? "text-rose-100 dark:text-rose-200/90"
-                    : "text-ink-subtle"
-                }`}
-              >
-                {snapshot.prod_db || "未配置生产库"}
-              </div>
-            </button>
-          </div>
+          {/* Fluid 2-State Segmented Switcher */}
+          <EnvSegmentedSwitch
+            level={snapshot.level}
+            devDb={snapshot.dev_db}
+            prodDb={snapshot.prod_db}
+            devPlaceholder="未配置开发库"
+            prodPlaceholder="未配置生产库"
+            disabled={!canSwitch}
+            onSelect={(target) => void handleSwitchClick(target)}
+          />
         </section>
 
         {/* Bento 2: Active Database & Runtime Context Metrics */}

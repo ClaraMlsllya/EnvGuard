@@ -9,7 +9,6 @@ import {
   Eye,
   EyeOff,
   History,
-  Lock,
   Pause,
   Play,
   RefreshCw,
@@ -20,6 +19,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import type { AlertMode } from "./AlertQuickControl";
+import { EnvSegmentedSwitch } from "./EnvSegmentedSwitch";
 import { OwlBadge } from "./OwlBadge";
 import type {
   EnvLevel,
@@ -110,6 +110,7 @@ export function FlyoutView({
   const [alertUpdating, setAlertUpdating] = useState(false);
   const [widgetUpdating, setWidgetUpdating] = useState(false);
   const [needsScroll, setNeedsScroll] = useState(false);
+  const [switchDragging, setSwitchDragging] = useState(false);
 
   const contentRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -139,8 +140,15 @@ export function FlyoutView({
     setShowPwd(false);
     setPwdError("");
     setShakeKey(0);
-    void api.setFlyoutBlurLock(false);
   }, []);
+
+  // Keep native flyout blur lock synchronized across inline password prompt, drag, and async prepareSwitch
+  useEffect(() => {
+    const shouldLock =
+      snapshot.main_visible &&
+      (Boolean(inlineConfirm) || switchDragging || switching);
+    void api.setFlyoutBlurLock(shouldLock);
+  }, [snapshot.main_visible, inlineConfirm, switchDragging, switching]);
 
   // Auto-close inline password panel if environment already switched to prod externally
   useEffect(() => {
@@ -149,10 +157,13 @@ export function FlyoutView({
     }
   }, [isProd, inlineConfirm, closeInlineConfirm]);
 
-  // Reset blur lock whenever flyout hides or unmounts
+  // Reset transient state whenever flyout hides
   useEffect(() => {
-    if (!snapshot.main_visible && inlineConfirm) {
-      closeInlineConfirm();
+    if (!snapshot.main_visible) {
+      if (inlineConfirm) {
+        closeInlineConfirm();
+      }
+      setSwitchDragging(false);
     }
   }, [snapshot.main_visible, inlineConfirm, closeInlineConfirm]);
 
@@ -271,7 +282,6 @@ export function FlyoutView({
           targetDb: prep.preview.target_value,
           snapshotHash: prep.snapshot_hash,
         });
-        void api.setFlyoutBlurLock(true);
         return;
       }
       const res = await api.executeSwitch("dev", null, prep.snapshot_hash);
@@ -471,87 +481,15 @@ export function FlyoutView({
 
         {/* Main Body */}
         <div className="p-3.5 space-y-3">
-          {/* Recessed Dual-DB Segmented Switcher (concentric 12px / 8px) */}
-          <div
-            className={`rounded-xl p-1 border grid grid-cols-2 gap-1 ${
-              isProd
-                ? "bg-recessed-prod border-rose-500/15 dark:border-hairline"
-                : "bg-recessed border-hairline"
-            }`}
-          >
-            <button
-              type="button"
-              disabled={!canSwitch || submitting || switching}
-              onClick={() => void handleSwitch("dev")}
-              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                isDev
-                  ? "bg-surface border border-emerald-500/40 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:shadow-[inset_0_1px_0_rgba(52,211,153,0.2)]"
-                  : "bg-transparent border border-transparent hover:bg-surface/70 dark:hover:bg-hover"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span
-                  className={`text-[14px] font-semibold ${
-                    isDev
-                      ? "text-emerald-700 dark:text-emerald-300"
-                      : "text-ink-secondary"
-                  }`}
-                >
-                  开发环境
-                </span>
-                {isDev && (
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
-                )}
-              </div>
-              <div
-                title={snapshot.dev_db}
-                className={`mt-1 font-mono-code text-[12px] truncate ${
-                  isDev
-                    ? "text-emerald-700/85 dark:text-emerald-200/90"
-                    : "text-ink-subtle"
-                }`}
-              >
-                {snapshot.dev_db || "—"}
-              </div>
-            </button>
-
-            <button
-              type="button"
-              disabled={!canSwitch || submitting || switching}
-              onClick={() => void handleSwitch("prod")}
-              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                isProd
-                  ? "bg-gradient-to-br from-rose-500 to-rose-600 border border-rose-600/85 shadow-[0_4px_12px_rgba(225,29,72,0.28)] dark:from-rose-500/24 dark:to-rose-500/18 dark:border-rose-400/50 dark:shadow-[inset_0_1px_0_rgba(251,113,133,0.22)]"
-                  : "bg-transparent border border-transparent hover:bg-rose-500/[0.08] dark:hover:bg-rose-500/10"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span
-                  className={`text-[14px] font-semibold flex items-center gap-1.5 ${
-                    isProd
-                      ? "text-white dark:text-rose-300"
-                      : "text-ink-secondary"
-                  }`}
-                >
-                  <Lock className="w-3.5 h-3.5 opacity-85" />
-                  <span>生产环境</span>
-                </span>
-                {isProd && (
-                  <span className="w-2 h-2 rounded-full bg-white dark:bg-rose-400" />
-                )}
-              </div>
-              <div
-                title={snapshot.prod_db}
-                className={`mt-1 font-mono-code text-[12px] truncate ${
-                  isProd
-                    ? "text-rose-100 dark:text-rose-200/90"
-                    : "text-ink-subtle"
-                }`}
-              >
-                {snapshot.prod_db || "—"}
-              </div>
-            </button>
-          </div>
+          {/* Fluid 2-State Segmented Switcher */}
+          <EnvSegmentedSwitch
+            level={snapshot.level}
+            devDb={snapshot.dev_db}
+            prodDb={snapshot.prod_db}
+            disabled={!snapshot.main_visible || !canSwitch || submitting || switching}
+            onSelect={(target) => void handleSwitch(target)}
+            onDragStateChange={setSwitchDragging}
+          />
 
           {/* Inline Production Password Confirmation */}
           {inlineConfirm && (
