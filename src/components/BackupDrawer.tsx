@@ -100,17 +100,17 @@ export function BackupDrawer({
       {/* Header (draggable) */}
       <div
         data-tauri-drag-region
-        className="h-11 shrink-0 px-4 border-b border-hairline bg-surface/90 dark:bg-canvas/90 flex items-center justify-between select-none"
+        className="h-12 shrink-0 px-4 border-b border-hairline bg-surface/90 dark:bg-canvas/90 flex items-center justify-between select-none"
       >
         <div
           data-tauri-drag-region
           className="flex items-center gap-2 pointer-events-none"
         >
           <History className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span className="text-[13px] font-semibold text-ink">
+          <span className="text-[14px] font-semibold text-ink">
             自动备份与一键回滚
           </span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-muted tabular-nums">
+          <span className="text-[11px] px-2 py-0.5 rounded-md bg-recessed border border-hairline text-ink-muted tabular-nums">
             保留最近 20 份
           </span>
         </div>
@@ -120,7 +120,7 @@ export function BackupDrawer({
             type="button"
             onClick={() => void api.openFolder("backups")}
             title="在资源管理器中打开备份目录"
-            className="pressable h-7 px-2 rounded-md text-[11px] text-ink-secondary hover:text-ink hover:bg-hover flex items-center gap-1 cursor-pointer"
+            className="pressable h-8 px-2.5 rounded-md text-[12px] text-ink-secondary hover:text-ink hover:bg-hover flex items-center gap-1.5 cursor-pointer"
           >
             <FolderOpen className="w-3.5 h-3.5" />
             <span>目录</span>
@@ -129,14 +129,14 @@ export function BackupDrawer({
             type="button"
             onClick={() => void loadList()}
             title="刷新列表"
-            className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
+            className="pressable h-8 w-8 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
           </button>
           <button
             type="button"
             onClick={onClose}
-            className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
+            className="pressable h-8 w-8 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -144,21 +144,21 @@ export function BackupDrawer({
       </div>
 
       {/* Info strip */}
-      <div className="px-4 py-2 text-[11px] text-ink-muted bg-recessed/70 border-b border-hairline">
+      <div className="px-4 py-2.5 text-[12px] text-ink-muted bg-recessed/70 border-b border-hairline">
         每次切换或回滚前均自动备份当前 <code className="font-mono-code text-ink">.env</code>；回滚到生产备份同样需要切换密码验证。
       </div>
 
       {/* List */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2">
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
         {loading && items.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-[12px] text-ink-muted">
+          <div className="h-full flex items-center justify-center text-[13px] text-ink-muted">
             正在读取备份列表…
           </div>
         ) : items.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center gap-2 text-ink-muted">
-            <History className="w-7 h-7 opacity-40" />
-            <p className="text-[12px]">暂无备份记录</p>
-            <p className="text-[11px] text-ink-subtle">
+            <History className="w-8 h-8 opacity-40" />
+            <p className="text-[13px]">暂无备份记录</p>
+            <p className="text-[12px] text-ink-subtle">
               执行环境切换时会自动生成历史快照
             </p>
           </div>
@@ -173,34 +173,34 @@ export function BackupDrawer({
                 key={item.filename}
                 className="rounded-xl bg-surface border border-transparent hover:border-hairline-strong shadow-card dark:border-hairline dark:hover:border-hairline-strong transition-colors duration-150 overflow-hidden"
               >
-                <div className="p-2.5 flex items-center justify-between gap-2">
+                <div className="p-3 flex items-center justify-between gap-2.5">
                   <button
                     type="button"
                     onClick={() => void togglePreview(item.filename)}
                     className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
                   >
                     {expanded ? (
-                      <ChevronDown className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                      <ChevronDown className="w-4 h-4 text-ink-muted shrink-0" />
                     ) : (
-                      <ChevronRight className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                      <ChevronRight className="w-4 h-4 text-ink-muted shrink-0" />
                     )}
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
                         <span
-                          className={`text-[10px] px-1.5 py-0.5 rounded-md border font-medium shrink-0 ${LEVEL_BADGE[item.level]}`}
+                          className={`text-[11px] px-1.5 py-0.5 rounded-md border font-medium shrink-0 ${LEVEL_BADGE[item.level]}`}
                         >
                           {item.badge}
                         </span>
-                        <span className="font-mono-code text-[12px] text-ink truncate">
+                        <span className="font-mono-code text-[13px] text-ink truncate">
                           {item.db_value}
                         </span>
                         {item.is_current_same && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-secondary shrink-0">
+                          <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-secondary shrink-0">
                             与当前一致
                           </span>
                         )}
                       </div>
-                      <div className="mt-1 flex items-center gap-2 text-[10px] text-ink-muted tabular-nums">
+                      <div className="mt-1 flex items-center gap-2 text-[11px] text-ink-muted tabular-nums">
                         <span>{item.created_at}</span>
                         <span>·</span>
                         <span>{formatBytes(item.size_bytes)}</span>
@@ -212,23 +212,23 @@ export function BackupDrawer({
                     type="button"
                     disabled={busy || item.is_current_same}
                     onClick={() => onRequestRollback(item)}
-                    className={`pressable h-7 px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1 shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                    className={`pressable h-8 px-3 rounded-lg text-[12px] font-medium flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
                       isProd
                         ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 dark:bg-rose-500/15 dark:hover:bg-rose-500/25 dark:text-rose-300 dark:border-rose-400/35"
                         : "bg-recessed hover:bg-hover text-ink-secondary hover:text-ink border border-hairline"
                     }`}
                   >
                     {isProd ? (
-                      <Lock className="w-3 h-3" />
+                      <Lock className="w-3.5 h-3.5" />
                     ) : (
-                      <RotateCcw className="w-3 h-3" />
+                      <RotateCcw className="w-3.5 h-3.5" />
                     )}
                     <span>回滚</span>
                   </button>
                 </div>
 
                 {expanded && (
-                  <div className="px-3 pb-2.5 pt-2 border-t border-hairline bg-recessed text-[11px] space-y-1.5">
+                  <div className="px-3.5 pb-3 pt-2.5 border-t border-hairline bg-recessed text-[12px] space-y-1.5">
                     {diffLoading === item.filename ? (
                       <div className="text-ink-muted">正在分析变更摘要…</div>
                     ) : diff ? (
@@ -290,7 +290,7 @@ export function BackupDrawer({
                     ) : (
                       <div className="text-ink-muted">暂无差异详情</div>
                     )}
-                    <div className="text-[10px] font-mono-code text-ink-subtle truncate">
+                    <div className="text-[11px] font-mono-code text-ink-subtle truncate">
                       文件：{item.filename}
                     </div>
                   </div>

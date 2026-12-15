@@ -81,11 +81,26 @@ Always obey **outer radius = inner radius + padding**:
 
 ---
 
-## 5. Typography & Spacing
+## 5. Typography, Scale & Hit Targets (Win11 Fluent 2 Compact)
 
 - **UI Sans**: `"Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif`
 - **Monospace**: `"Cascadia Code", "JetBrains Mono", Consolas, ui-monospace, monospace`
 - **Tabular Numerals**: Mandatory (`tabular-nums`) for `synced_at`, `backup_count`, `DB_HOST:PORT`, `watermark_opacity`, `poll_ms`, file sizes, and versions.
+- **Integer 6-Step Type Ramp** (avoid fractional `.5px` sizes on Windows ClearType; enforce **`12px` floor for Chinese body copy and primary controls**, allowing `11px` for compact status badges & secondary card sublabels):
+
+| Step | Size | Usage |
+| --- | --- | --- |
+| Display / Hero | `22px` bold | Dashboard primary environment heading |
+| Title / Active DB | `15px–16px` bold | Modal titles (`15px`), Dashboard active DB (`16px` mono) |
+| Primary / Section | `14px` semibold | Dual-DB switcher titles, Flyout brand & active DB, Drawer titles |
+| Body / Action | `13px` medium/regular | TitleBar brand, primary CTA buttons, inputs, runtime meta values, backup DB |
+| Caption (Body Floor) | `12px` medium/regular | Secondary labels, DB subtext, Flyout controls, warnings, helper text, footer |
+| Micro / Compact Tag | `10px–11px` | Compact status badges, secondary card hints, uppercase ASCII keys (`DB_HOST`, `WSL`), numeric badge counts |
+
+- **Window & Control Dimensions**:
+  - **Tray Flyout**: `380px` logical width (`220px–640px` adaptive height, zero scrollbar on normal screens).
+  - **Main Dashboard**: `540×560` default (`500×500` min), `40px` frameless titlebar.
+  - **Hit Targets**: Standard inputs & modal/drawer buttons `36px` (`h-9`, password emphasis input `40px` / `h-10`), toolbar & Flyout primary strips `28px` (`h-7`), compact controls `≥ 24px` (meets WCAG 2.2 AA minimum).
 
 ---
 

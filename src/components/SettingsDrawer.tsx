@@ -398,14 +398,14 @@ export function SettingsDrawer({
       {/* Header (draggable) */}
       <div
         data-tauri-drag-region
-        className="h-11 shrink-0 px-4 border-b border-hairline bg-surface/90 dark:bg-canvas/90 flex items-center justify-between select-none"
+        className="h-12 shrink-0 px-4 border-b border-hairline bg-surface/90 dark:bg-canvas/90 flex items-center justify-between select-none"
       >
         <div
           data-tauri-drag-region
           className="flex items-center gap-2 pointer-events-none"
         >
           <Settings className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-          <span className="text-[13px] font-semibold text-ink">
+          <span className="text-[14px] font-semibold text-ink">
             {firstRun ? "欢迎使用 EnvGuard · 首次配置" : "EnvGuard 设置"}
           </span>
         </div>
@@ -414,7 +414,7 @@ export function SettingsDrawer({
             type="button"
             onClick={handleCancel}
             disabled={saving}
-            className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
+            className="pressable h-8 w-8 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -424,12 +424,12 @@ export function SettingsDrawer({
       {/* Form Wrapper with Sticky Footer */}
       <form
         onSubmit={handleSave}
-        className="flex-1 flex flex-col min-h-0 text-[12px]"
+        className="flex-1 flex flex-col min-h-0 text-[13px]"
       >
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+        <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-3">
           {/* Section 1: Laravel Path */}
-          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2.5">
-            <div className="text-[11px] font-medium text-ink-secondary">
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-2.5">
+            <div className="text-[12px] font-medium text-ink-secondary">
               Laravel 项目目录（支持本地与 WSL UNC 路径）
             </div>
             <div className="flex gap-1.5">
@@ -441,12 +441,12 @@ export function SettingsDrawer({
                   setProjectPath(e.target.value);
                 }}
                 placeholder="例如 \\wsl.localhost\Ubuntu-22.04\home\..."
-                className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[11px] text-ink placeholder:text-ink-subtle"
+                className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[12px] text-ink placeholder:text-ink-subtle"
               />
               <button
                 type="button"
                 onClick={() => void handleBrowse()}
-                className="pressable h-8 px-2.5 rounded-lg bg-recessed hover:bg-hover border border-hairline text-ink-secondary hover:text-ink flex items-center gap-1 shrink-0 cursor-pointer"
+                className="pressable h-9 px-3 rounded-lg bg-recessed hover:bg-hover border border-hairline text-[12px] text-ink-secondary hover:text-ink flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 <FolderSearch className="w-3.5 h-3.5" />
                 <span>浏览</span>
@@ -454,7 +454,7 @@ export function SettingsDrawer({
               <button
                 type="button"
                 onClick={() => void runDetect(projectPath)}
-                className="pressable h-8 px-2.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 dark:text-emerald-300 dark:border-emerald-400/35 flex items-center gap-1 shrink-0 cursor-pointer"
+                className="pressable h-9 px-3 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-300 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 dark:text-emerald-300 dark:border-emerald-400/35 text-[12px] font-medium flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>检测</span>
@@ -463,7 +463,7 @@ export function SettingsDrawer({
 
             {detectMsg && (
               <div
-                className={`text-[11px] ${
+                className={`text-[12px] ${
                   detectOk
                     ? "text-emerald-700 dark:text-emerald-300/90"
                     : "text-amber-700 dark:text-amber-300/90"
@@ -485,7 +485,7 @@ export function SettingsDrawer({
                         detectSeqRef.current += 1;
                         setProjectPath(cand.path);
                       }}
-                      className={`pressable w-full text-left px-2.5 py-2 rounded-lg border cursor-pointer ${
+                      className={`pressable w-full text-left px-3 py-2 rounded-lg border cursor-pointer ${
                         selected
                           ? "bg-emerald-50 border-emerald-400/70 dark:bg-emerald-500/12 dark:border-emerald-400/45"
                           : "bg-recessed border-hairline hover:border-hairline-strong"
@@ -496,16 +496,16 @@ export function SettingsDrawer({
                           {selected && (
                             <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                           )}
-                          <span className="font-medium text-ink truncate">
+                          <span className="text-[13px] font-medium text-ink truncate">
                             {cand.name}
                           </span>
                           {cand.is_wsl && (
-                            <span className="text-[9px] px-1 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-400/30">
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 dark:bg-sky-500/20 dark:text-sky-300 dark:border-sky-400/30">
                               WSL
                             </span>
                           )}
                         </div>
-                        <span className="font-mono-code text-[11px] text-ink-secondary truncate max-w-[160px]">
+                        <span className="font-mono-code text-[12px] text-ink-secondary truncate max-w-[175px]">
                           DB: {cand.current_db}
                         </span>
                       </div>
@@ -517,35 +517,35 @@ export function SettingsDrawer({
           </section>
 
           {/* Section 2: DB Names */}
-          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 grid grid-cols-2 gap-2.5">
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300/90">
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-medium text-emerald-700 dark:text-emerald-300/90">
                 开发库名 (DB_DATABASE)
               </label>
               <input
                 type="text"
                 value={devDb}
                 onChange={(e) => setDevDb(e.target.value)}
-                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[11px] text-ink"
+                className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[12px] text-ink"
               />
             </div>
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium text-rose-700 dark:text-rose-300">
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-medium text-rose-700 dark:text-rose-300">
                 生产库名 (DB_DATABASE)
               </label>
               <input
                 type="text"
                 value={prodDb}
                 onChange={(e) => setProdDb(e.target.value)}
-                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400/60 focus:outline-none font-mono-code text-[11px] text-ink"
+                className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400/60 focus:outline-none font-mono-code text-[12px] text-ink"
               />
             </div>
           </section>
 
           {/* Section 3: Switch Password */}
-          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2">
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-ink-secondary">
+              <span className="text-[12px] text-ink-secondary">
                 {snapshot.has_password
                   ? "生产切换密码（已设置，留空保持不变）"
                   : "生产切换密码（首次必填，至少 4 位）"}
@@ -553,7 +553,7 @@ export function SettingsDrawer({
               <button
                 type="button"
                 onClick={() => setShowPwd((v) => !v)}
-                className="text-[11px] text-ink-muted hover:text-ink flex items-center gap-1 cursor-pointer"
+                className="text-[12px] text-ink-muted hover:text-ink flex items-center gap-1 cursor-pointer"
               >
                 {showPwd ? (
                   <EyeOff className="w-3.5 h-3.5" />
@@ -569,7 +569,7 @@ export function SettingsDrawer({
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder="当前切换密码（修改密码时必填）"
-                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[12px] text-ink placeholder:text-ink-subtle"
+                className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[13px] text-ink placeholder:text-ink-subtle"
               />
             )}
             <div className="grid grid-cols-2 gap-2.5">
@@ -580,25 +580,25 @@ export function SettingsDrawer({
                 placeholder={
                   snapshot.has_password ? "输入新密码（可选）" : "输入密码"
                 }
-                className="h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[12px] text-ink placeholder:text-ink-subtle"
+                className="h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[13px] text-ink placeholder:text-ink-subtle"
               />
               <input
                 type={showPwd ? "text" : "password"}
                 value={passwordConfirm}
                 onChange={(e) => setPasswordConfirm(e.target.value)}
                 placeholder="再次确认密码"
-                className="h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[12px] text-ink placeholder:text-ink-subtle"
+                className="h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-ink-muted focus:outline-none text-[13px] text-ink placeholder:text-ink-subtle"
               />
             </div>
           </section>
 
           {/* Section 3.5: Appearance Theme */}
-          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2">
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11.5px] font-semibold text-ink">
+              <span className="text-[13px] font-semibold text-ink">
                 界面外观主题
               </span>
-              <span className="text-[10px] text-ink-muted">
+              <span className="text-[12px] text-ink-muted">
                 默认跟随 Windows 浅/深主题
               </span>
             </div>
@@ -619,7 +619,7 @@ export function SettingsDrawer({
                       setThemeMode(id);
                       onPreviewTheme?.(id);
                     }}
-                    className={`pressable h-8 rounded-lg px-2 flex items-center justify-center gap-1.5 text-[11px] font-medium cursor-pointer border ${
+                    className={`pressable h-9 rounded-lg px-2 flex items-center justify-center gap-1.5 text-[12px] font-medium cursor-pointer border ${
                       active
                         ? "bg-surface text-emerald-700 border-emerald-500/40 shadow-control font-semibold dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:text-emerald-200"
                         : "bg-transparent border-transparent text-ink-secondary hover:bg-surface/65 hover:text-ink dark:hover:bg-hover"
@@ -634,14 +634,14 @@ export function SettingsDrawer({
           </section>
 
           {/* Section 4: Native Resident Widget */}
-          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2.5">
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <LayoutPanelTop className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-[11.5px] font-semibold text-ink">
+              <div className="flex items-center gap-2">
+                <LayoutPanelTop className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span className="text-[13px] font-semibold text-ink">
                   常驻状态组件
                 </span>
-                <span className="text-[9.5px] px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/12 dark:text-emerald-300 dark:border-emerald-400/25">
+                <span className="text-[11px] px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/12 dark:text-emerald-300 dark:border-emerald-400/25">
                   原生 Win32 · 零额外内存
                 </span>
               </div>
@@ -685,16 +685,16 @@ export function SettingsDrawer({
                         true
                       );
                     }}
-                    className={`pressable rounded-lg px-2 py-2 text-left cursor-pointer border ${
+                    className={`pressable rounded-lg px-2.5 py-2 text-left cursor-pointer border ${
                       active
                         ? "bg-surface border-emerald-500/40 text-emerald-700 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:text-emerald-200"
                         : "bg-transparent border-transparent text-ink-secondary hover:bg-surface/65 hover:text-ink dark:hover:bg-hover"
                     }`}
                   >
-                    <div className="text-[11px] font-semibold leading-tight">
+                    <div className="text-[12px] font-semibold leading-tight">
                       {opt.title}
                     </div>
-                    <div className="text-[9.5px] text-ink-muted mt-0.5 leading-tight">
+                    <div className="text-[11px] text-ink-muted mt-0.5 leading-snug">
                       {opt.desc}
                     </div>
                   </button>
@@ -703,22 +703,22 @@ export function SettingsDrawer({
             </div>
 
             {widgetMode === "orb" && (
-              <div className="text-[10.5px] text-ink-muted leading-snug pt-0.5">
+              <div className="text-[12px] text-ink-muted leading-relaxed pt-0.5">
                 桌面小球采用原生 Win32 分层绘制（0 额外 WebView2 进程）。支持自由拖拽并自动记忆位置；单击弹出快捷切换面板，双击打开完整主窗口，右键可快捷操作。
               </div>
             )}
 
             {widgetMode === "none" && (
-              <div className="text-[10.5px] text-ink-muted leading-snug pt-0.5">
+              <div className="text-[12px] text-ink-muted leading-relaxed pt-0.5">
                 已隐藏桌面与任务栏组件。任何时候单击系统托盘图标即可弹出快捷管理面板，双击打开完整主窗口。
               </div>
             )}
 
             {widgetMode === "taskbar" && (
-              <div className="space-y-2.5 pt-1 border-t border-hairline">
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="space-y-1">
-                    <label className="text-[10.5px] text-ink-muted">
+              <div className="space-y-2.5 pt-2 border-t border-hairline">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[12px] text-ink-muted">
                       停靠位置
                     </label>
                     <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-recessed border border-hairline">
@@ -743,7 +743,7 @@ export function SettingsDrawer({
                               true
                             );
                           }}
-                          className={`pressable h-7 rounded-md text-[10.5px] font-medium cursor-pointer ${
+                          className={`pressable h-8 rounded-md text-[12px] font-medium cursor-pointer ${
                             taskbarPosition === opt.id
                               ? "bg-surface text-emerald-700 border border-emerald-500/40 shadow-control dark:bg-emerald-500/18 dark:text-emerald-200 dark:border-emerald-400/40"
                               : "text-ink-muted hover:text-ink border border-transparent"
@@ -755,8 +755,8 @@ export function SettingsDrawer({
                     </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-[10.5px] text-ink-muted">
+                  <div className="space-y-1.5">
+                    <label className="text-[12px] text-ink-muted">
                       胶囊密度
                     </label>
                     <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-recessed border border-hairline">
@@ -781,7 +781,7 @@ export function SettingsDrawer({
                               true
                             );
                           }}
-                          className={`pressable h-7 rounded-md text-[10.5px] font-medium cursor-pointer ${
+                          className={`pressable h-8 rounded-md text-[12px] font-medium cursor-pointer ${
                             taskbarDensity === opt.id
                               ? "bg-surface text-emerald-700 border border-emerald-500/40 shadow-control dark:bg-emerald-500/18 dark:text-emerald-200 dark:border-emerald-400/40"
                               : "text-ink-muted hover:text-ink border border-transparent"
@@ -795,8 +795,8 @@ export function SettingsDrawer({
                 </div>
 
                 {/* Horizontal Fine-tuning Offset Slider */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10.5px] text-ink-muted">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[12px] text-ink-muted">
                     <span>水平位置微调（避让任务栏其它组件）</span>
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono-code tabular-nums text-emerald-700 dark:text-emerald-300">
@@ -820,9 +820,9 @@ export function SettingsDrawer({
                             );
                           }}
                           title="重置为默认居中偏移 (0px)"
-                          className="pressable px-1.5 py-0.5 rounded-md bg-recessed hover:bg-hover border border-hairline text-ink-secondary text-[9.5px] flex items-center gap-0.5 cursor-pointer"
+                          className="pressable h-6 px-2 rounded-md bg-recessed hover:bg-hover border border-hairline text-ink-secondary text-[11px] flex items-center gap-1 cursor-pointer"
                         >
-                          <RotateCcw className="w-2.5 h-2.5" />
+                          <RotateCcw className="w-3 h-3" />
                           <span>归零</span>
                         </button>
                       )}
@@ -855,10 +855,10 @@ export function SettingsDrawer({
           </section>
 
           {/* Section 5: Behavior & Advanced */}
-          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3 space-y-2.5">
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-[12px] text-ink-secondary">
                   关闭按钮行为
                 </label>
                 <select
@@ -868,14 +868,14 @@ export function SettingsDrawer({
                       e.target.value === "minimize" ? "minimize" : "exit"
                     )
                   }
-                  className="w-full h-8 px-2 rounded-lg bg-recessed border border-hairline-strong text-[11px] text-ink focus:outline-none"
+                  className="w-full h-9 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[12px] text-ink focus:outline-none"
                 >
                   <option value="exit">彻底退出</option>
                   <option value="minimize">收起到任务栏 / 托盘</option>
                 </select>
               </div>
-              <div className="space-y-1">
-                <label className="text-[11px] text-ink-secondary">
+              <div className="space-y-1.5">
+                <label className="text-[12px] text-ink-secondary">
                   WSL/轮询周期 (ms)
                 </label>
                 <input
@@ -885,37 +885,37 @@ export function SettingsDrawer({
                   step={50}
                   value={pollMs}
                   onChange={(e) => setPollMs(Number(e.target.value))}
-                  className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[11px] font-mono-code tabular-nums text-ink focus:outline-none"
+                  className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code tabular-nums text-ink focus:outline-none"
                 />
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="text-[11px] text-ink-secondary">
+            <div className="space-y-1.5">
+              <label className="text-[12px] text-ink-secondary">
                 PHP 可执行文件（WSL 路径将自动通过 wsl.exe 执行）
               </label>
               <input
                 type="text"
                 value={phpBin}
                 onChange={(e) => setPhpBin(e.target.value)}
-                className="w-full h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[11px] font-mono-code text-ink focus:outline-none"
+                className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code text-ink focus:outline-none"
               />
             </div>
 
-            <div className="space-y-1.5 pt-1 border-t border-hairline">
+            <div className="space-y-1.5 pt-2 border-t border-hairline">
               <div className="flex items-center justify-between">
-                <label className="text-[11px] text-ink-secondary">
+                <label className="text-[12px] text-ink-secondary">
                   全局呼出 / 收起快捷键（留空关闭）
                 </label>
                 {snapshot.shortcut_error ? (
                   <span
-                    className="text-[10px] text-amber-700 dark:text-amber-300 truncate max-w-[180px]"
+                    className="text-[11px] text-amber-700 dark:text-amber-300 truncate max-w-[200px]"
                     title={snapshot.shortcut_error}
                   >
                     未生效：{snapshot.shortcut_error}
                   </span>
                 ) : snapshot.shortcut_active && globalShortcut.trim() ? (
-                  <span className="text-[10px] text-emerald-700 dark:text-emerald-300/90">
+                  <span className="text-[11px] text-emerald-700 dark:text-emerald-300/90">
                     已生效
                   </span>
                 ) : null}
@@ -926,14 +926,14 @@ export function SettingsDrawer({
                   value={globalShortcut}
                   onChange={(e) => setGlobalShortcut(e.target.value)}
                   placeholder="例如 Alt+Shift+E"
-                  className="flex-1 h-8 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[11px] font-mono-code text-ink placeholder:text-ink-subtle focus:outline-none"
+                  className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code text-ink placeholder:text-ink-subtle focus:outline-none"
                 />
                 {["Alt+Shift+E", "Ctrl+Alt+E", ""].map((preset) => (
                   <button
                     key={preset || "off"}
                     type="button"
                     onClick={() => setGlobalShortcut(preset)}
-                    className={`pressable h-8 px-2 rounded-lg text-[10px] border cursor-pointer shrink-0 ${
+                    className={`pressable h-9 px-2.5 rounded-lg text-[11px] border cursor-pointer shrink-0 ${
                       globalShortcut.trim() === preset
                         ? "bg-emerald-50 border-emerald-400 text-emerald-700 font-medium dark:bg-emerald-500/18 dark:border-emerald-400/45 dark:text-emerald-300"
                         : "bg-recessed border-hairline text-ink-secondary hover:text-ink hover:bg-hover"
@@ -945,8 +945,8 @@ export function SettingsDrawer({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-y-2 pt-1">
-              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+            <div className="grid grid-cols-2 gap-y-2.5 pt-1">
+              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer">
                 <input
                   type="checkbox"
                   checked={topmost}
@@ -955,7 +955,7 @@ export function SettingsDrawer({
                 />
                 <span>主面板保持置顶</span>
               </label>
-              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer">
+              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer">
                 <input
                   type="checkbox"
                   checked={autoHideAfterSwitch}
@@ -964,7 +964,7 @@ export function SettingsDrawer({
                 />
                 <span>切换后自动收起到任务栏</span>
               </label>
-              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer col-span-2">
+              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer col-span-2">
                 <input
                   type="checkbox"
                   checked={autostart}
@@ -973,7 +973,7 @@ export function SettingsDrawer({
                 />
                 <span>开机自动启动 EnvGuard（随 Windows 登录启动）</span>
               </label>
-              <label className="flex items-center gap-2 text-[11px] text-ink-secondary cursor-pointer col-span-2">
+              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer col-span-2">
                 <input
                   type="checkbox"
                   checked={autoCheckUpdates}
@@ -984,13 +984,13 @@ export function SettingsDrawer({
               </label>
             </div>
 
-            <div className="pt-2 border-t border-hairline flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+            <div className="pt-2.5 border-t border-hairline flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12px] text-ink-muted">
                 <span>当前版本</span>
                 <span className="font-mono-code tabular-nums text-ink">
                   v{snapshot.app_version}
                 </span>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-secondary">
+                <span className="text-[11px] px-1.5 py-0.5 rounded-md bg-recessed border border-hairline text-ink-secondary">
                   {snapshot.is_portable ? "便携版" : "安装版"}
                 </span>
               </div>
@@ -998,10 +998,10 @@ export function SettingsDrawer({
                 type="button"
                 disabled={checkingUpdate}
                 onClick={onCheckUpdate}
-                className="pressable h-7 px-2.5 rounded-lg bg-recessed hover:bg-hover border border-hairline disabled:opacity-45 text-[11px] text-ink-secondary hover:text-ink flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="pressable h-8 px-3 rounded-lg bg-recessed hover:bg-hover border border-hairline disabled:opacity-45 text-[12px] text-ink-secondary hover:text-ink flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <RefreshCw
-                  className={`w-3 h-3 ${checkingUpdate ? "animate-spin text-emerald-600 dark:text-emerald-400" : ""}`}
+                  className={`w-3.5 h-3.5 ${checkingUpdate ? "animate-spin text-emerald-600 dark:text-emerald-400" : ""}`}
                 />
                 <span>{checkingUpdate ? "检查中…" : "检查更新"}</span>
               </button>
@@ -1009,20 +1009,20 @@ export function SettingsDrawer({
           </section>
 
           {errorText && (
-            <div className="rounded-lg bg-rose-50 border border-rose-300 dark:bg-rose-500/15 dark:border-rose-400/35 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-200">
+            <div className="rounded-lg bg-rose-50 border border-rose-300 dark:bg-rose-500/15 dark:border-rose-400/35 px-3 py-2 text-[12px] text-rose-700 dark:text-rose-200">
               {errorText}
             </div>
           )}
         </div>
 
         {/* Sticky Footer Buttons */}
-        <div className="shrink-0 px-4 py-2.5 border-t border-hairline bg-surface/95 dark:bg-canvas/95 flex items-center justify-between">
+        <div className="shrink-0 px-4 py-3 border-t border-hairline bg-surface/95 dark:bg-canvas/95 flex items-center justify-between">
           <div>
             {!firstRun && (
               <button
                 type="button"
                 onClick={onExitApp}
-                className="pressable h-8 px-3 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 dark:bg-rose-950/85 dark:hover:bg-rose-900 dark:border-rose-500/30 text-[11px] dark:text-rose-100 flex items-center gap-1.5 cursor-pointer"
+                className="pressable h-9 px-3.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 dark:bg-rose-950/85 dark:hover:bg-rose-900 dark:border-rose-500/30 text-[12px] dark:text-rose-100 flex items-center gap-1.5 cursor-pointer"
               >
                 <Power className="w-3.5 h-3.5" />
                 <span>退出 EnvGuard</span>
@@ -1035,7 +1035,7 @@ export function SettingsDrawer({
                 type="button"
                 onClick={handleCancel}
                 disabled={saving}
-                className="pressable h-8 px-3.5 rounded-lg bg-recessed hover:bg-hover border border-hairline text-ink-secondary hover:text-ink cursor-pointer"
+                className="pressable h-9 px-4 rounded-lg bg-recessed hover:bg-hover border border-hairline text-[13px] text-ink-secondary hover:text-ink cursor-pointer"
               >
                 取消
               </button>
@@ -1043,7 +1043,7 @@ export function SettingsDrawer({
             <button
               type="submit"
               disabled={saving}
-              className="pressable h-8 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-40 text-white dark:text-[#05130E] font-semibold cursor-pointer"
+              className="pressable h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-40 text-[13px] text-white dark:text-[#05130E] font-semibold cursor-pointer"
             >
               {saving ? "保存中…" : "保存配置"}
             </button>

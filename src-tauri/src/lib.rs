@@ -378,7 +378,9 @@ pub(crate) fn sample_main_window_geometry(app: &AppHandle) -> Option<DashboardGe
     }
     let lw = ((size.width as f64) / scale).round() as u32;
     let lh = ((size.height as f64) / scale).round() as u32;
-    if !(480..=3840).contains(&lw) || !(480..=2160).contains(&lh) {
+    if !(panel::DASHBOARD_MIN_W_U32..=panel::DASHBOARD_MAX_W_U32).contains(&lw)
+        || !(panel::DASHBOARD_MIN_H_U32..=panel::DASHBOARD_MAX_H_U32).contains(&lh)
+    {
         return None;
     }
     let (x, y) = match main_win.outer_position() {
@@ -796,7 +798,9 @@ pub fn run() {
                     }
                 }
                 if let Some((w, h)) = saved_size {
-                    let _ = main_win.set_size(LogicalSize::new(w as f64, h as f64));
+                    let cw = w.clamp(panel::DASHBOARD_MIN_W_U32, panel::DASHBOARD_MAX_W_U32);
+                    let ch = h.clamp(panel::DASHBOARD_MIN_H_U32, panel::DASHBOARD_MAX_H_U32);
+                    let _ = main_win.set_size(LogicalSize::new(cw as f64, ch as f64));
                 }
             }
 

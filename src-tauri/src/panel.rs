@@ -19,14 +19,18 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, PhysicalSize, State};
 
-pub const DASHBOARD_DEFAULT_W: u32 = 520;
-pub const DASHBOARD_DEFAULT_H: u32 = 540;
-pub const DASHBOARD_MIN_W: f64 = 480.0;
-pub const DASHBOARD_MIN_H: f64 = 480.0;
+pub const DASHBOARD_DEFAULT_W: u32 = 540;
+pub const DASHBOARD_DEFAULT_H: u32 = 560;
+pub const DASHBOARD_MIN_W_U32: u32 = 500;
+pub const DASHBOARD_MIN_H_U32: u32 = 500;
+pub const DASHBOARD_MAX_W_U32: u32 = 3840;
+pub const DASHBOARD_MAX_H_U32: u32 = 2160;
+pub const DASHBOARD_MIN_W: f64 = DASHBOARD_MIN_W_U32 as f64;
+pub const DASHBOARD_MIN_H: f64 = DASHBOARD_MIN_H_U32 as f64;
 
-pub const FLYOUT_LOGICAL_W: f64 = 344.0;
+pub const FLYOUT_LOGICAL_W: f64 = 380.0;
 pub const FLYOUT_MIN_H: f64 = 220.0;
-pub const FLYOUT_MAX_H: f64 = 600.0;
+pub const FLYOUT_MAX_H: f64 = 640.0;
 const FLYOUT_OPEN_BLUR_GRACE: Duration = Duration::from_millis(200);
 const FLYOUT_REOPEN_DEBOUNCE: Duration = Duration::from_millis(260);
 
@@ -333,7 +337,7 @@ fn schedule_panel_reconcile(app: &AppHandle) {
                     st.inner.lock().unwrap().applied_window_mode = WindowMode::Flyout;
                 }
 
-                // Clear 480x480 minimum size constraint BEFORE shrinking to Flyout
+                // Clear 500x500 minimum size constraint BEFORE shrinking to Flyout
                 let _ = main_win.set_min_size(Some(LogicalSize::new(300.0, 180.0)));
                 let _ = main_win.set_resizable(false);
                 let _ = main_win.set_skip_taskbar(true);
@@ -376,8 +380,8 @@ fn schedule_panel_reconcile(app: &AppHandle) {
                         .and_then(|(_, _, sw, sh)| Some((sw?, sh?)))
                         .unwrap_or((DASHBOARD_DEFAULT_W, DASHBOARD_DEFAULT_H));
                     let target_size = LogicalSize::new(
-                        (w.clamp(480, 3840)) as f64,
-                        (h.clamp(480, 2160)) as f64,
+                        (w.clamp(DASHBOARD_MIN_W_U32, DASHBOARD_MAX_W_U32)) as f64,
+                        (h.clamp(DASHBOARD_MIN_H_U32, DASHBOARD_MAX_H_U32)) as f64,
                     );
 
                     // Move to target monitor BEFORE sizing so LogicalSize scales with target DPI
@@ -672,7 +676,7 @@ mod tests {
         let clamped = clamp_flyout_height_for_work_area(540.0, wa, 192);
         assert!((clamped - 496.0).abs() < 0.01);
 
-        // Normal 1440p at 125% DPI -> 540px fits without clamping
+        // Normal 1440p at 125% DPI -> 540px fits without clamping, and >640px clamps at FLYOUT_MAX_H
         let wa_big = ScreenRect {
             x: 0,
             y: 0,
@@ -680,5 +684,8 @@ mod tests {
             height: 1392,
         };
         assert!((clamp_flyout_height_for_work_area(540.0, wa_big, 120) - 540.0).abs() < 0.01);
+        assert!(
+            (clamp_flyout_height_for_work_area(720.0, wa_big, 120) - FLYOUT_MAX_H).abs() < 0.01
+        );
     }
 }

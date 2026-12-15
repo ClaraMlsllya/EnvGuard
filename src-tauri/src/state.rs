@@ -286,7 +286,7 @@ impl AppState {
                 main_visible: false,
                 flyout_anchor: None,
                 flyout_from_tray: false,
-                flyout_logical_height: 316.0,
+                flyout_logical_height: 360.0,
                 flyout_blur_locked: false,
                 flyout_opened_at: None,
                 last_flyout_hidden_at: None,

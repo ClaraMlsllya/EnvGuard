@@ -385,14 +385,14 @@ export function FlyoutView({
         <div className={`w-full shrink-0 ${TOP_BAR_STYLES[snapshot.level]}`} />
 
         {/* Magpie-Style Header Bar with Sentinel Owl Emblem */}
-        <div className="px-3 pt-2.5 pb-2 border-b border-hairline bg-surface/90 dark:bg-surface/65 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <OwlBadge level={snapshot.level} size={18} />
-            <span className="text-[12.5px] font-bold tracking-tight text-ink shrink-0">
+        <div className="px-3.5 py-2.5 border-b border-hairline bg-surface/90 dark:bg-surface/65 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <OwlBadge level={snapshot.level} size={20} />
+            <span className="text-[14px] font-bold tracking-tight text-ink shrink-0">
               EnvGuard
             </span>
             <span
-              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-md border shrink-0 leading-none ${
+              className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border shrink-0 leading-none ${
                 isProd
                   ? "bg-rose-500/12 text-rose-700 border-rose-500/30 dark:bg-rose-500/18 dark:text-rose-300 dark:border-rose-400/40"
                   : isDev
@@ -407,7 +407,7 @@ export function FlyoutView({
             {snapshot.project_name && (
               <span
                 title={snapshot.project_name}
-                className="text-[10px] text-ink-muted truncate"
+                className="text-[12px] text-ink-muted truncate"
               >
                 {snapshot.project_name}
               </span>
@@ -419,10 +419,10 @@ export function FlyoutView({
               type="button"
               onClick={() => void api.refreshNow()}
               title={`立即刷新（上次同步 ${snapshot.synced_at}）`}
-              className="pressable h-6 w-6 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
+              className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
             >
               <RefreshCw
-                className={`w-3.5 h-3.5 ${snapshot.busy ? "animate-spin text-emerald-600 dark:text-emerald-400" : ""}`}
+                className={`w-4 h-4 ${snapshot.busy ? "animate-spin text-emerald-600 dark:text-emerald-400" : ""}`}
               />
             </button>
             {snapshot.initialized && (
@@ -430,11 +430,11 @@ export function FlyoutView({
                 type="button"
                 onClick={onOpenBackupsInDashboard}
                 title="自动备份与回滚"
-                className="pressable relative h-6 w-6 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
+                className="pressable relative h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
               >
-                <History className="w-3.5 h-3.5" />
+                <History className="w-4 h-4" />
                 {snapshot.backup_count > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[12px] h-[12px] px-0.5 rounded-full bg-recessed dark:bg-elevated border border-hairline text-[8.5px] leading-[10px] text-center text-ink-secondary font-semibold tabular-nums">
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-recessed dark:bg-elevated border border-hairline text-[10px] leading-[13px] text-center text-ink-secondary font-semibold tabular-nums">
                     {snapshot.backup_count > 99 ? "99" : snapshot.backup_count}
                   </span>
                 )}
@@ -444,15 +444,15 @@ export function FlyoutView({
               type="button"
               onClick={onOpenSettingsInDashboard}
               title="打开设置"
-              className="pressable h-6 w-6 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
+              className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
             >
-              <Settings className="w-3.5 h-3.5" />
+              <Settings className="w-4 h-4" />
             </button>
           </div>
         </div>
 
         {/* Main Body */}
-        <div className="p-3 space-y-2.5">
+        <div className="p-3.5 space-y-3">
           {/* Recessed Dual-DB Segmented Switcher (concentric 12px / 8px) */}
           <div
             className={`rounded-xl p-1 border grid grid-cols-2 gap-1 ${
@@ -465,15 +465,15 @@ export function FlyoutView({
               type="button"
               disabled={!canSwitch || submitting || switching}
               onClick={() => void handleSwitch("dev")}
-              className={`rounded-lg px-2.5 py-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isDev
                   ? "bg-surface border border-emerald-500/40 shadow-control dark:bg-emerald-500/16 dark:border-emerald-400/45 dark:shadow-[inset_0_1px_0_rgba(52,211,153,0.2)]"
                   : "bg-transparent border border-transparent hover:bg-surface/70 dark:hover:bg-hover"
               }`}
             >
-              <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center justify-between gap-1.5">
                 <span
-                  className={`text-[12px] font-semibold ${
+                  className={`text-[14px] font-semibold ${
                     isDev
                       ? "text-emerald-700 dark:text-emerald-300"
                       : "text-ink-secondary"
@@ -482,12 +482,12 @@ export function FlyoutView({
                   开发环境
                 </span>
                 {isDev && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 dark:bg-emerald-400" />
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 dark:bg-emerald-400" />
                 )}
               </div>
               <div
                 title={snapshot.dev_db}
-                className={`mt-0.5 font-mono-code text-[10.5px] truncate ${
+                className={`mt-1 font-mono-code text-[12px] truncate ${
                   isDev
                     ? "text-emerald-700/85 dark:text-emerald-200/90"
                     : "text-ink-subtle"
@@ -501,30 +501,30 @@ export function FlyoutView({
               type="button"
               disabled={!canSwitch || submitting || switching}
               onClick={() => void handleSwitch("prod")}
-              className={`rounded-lg px-2.5 py-2 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`rounded-lg px-3 py-2.5 text-left transition-[background-color,border-color,color,box-shadow] duration-150 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                 isProd
                   ? "bg-gradient-to-br from-rose-500 to-rose-600 border border-rose-600/85 shadow-[0_4px_12px_rgba(225,29,72,0.28)] dark:from-rose-500/24 dark:to-rose-500/18 dark:border-rose-400/50 dark:shadow-[inset_0_1px_0_rgba(251,113,133,0.22)]"
                   : "bg-transparent border border-transparent hover:bg-rose-500/[0.08] dark:hover:bg-rose-500/10"
               }`}
             >
-              <div className="flex items-center justify-between gap-1">
+              <div className="flex items-center justify-between gap-1.5">
                 <span
-                  className={`text-[12px] font-semibold flex items-center gap-1 ${
+                  className={`text-[14px] font-semibold flex items-center gap-1.5 ${
                     isProd
                       ? "text-white dark:text-rose-300"
                       : "text-ink-secondary"
                   }`}
                 >
-                  <Lock className="w-3 h-3 opacity-85" />
+                  <Lock className="w-3.5 h-3.5 opacity-85" />
                   <span>生产环境</span>
                 </span>
                 {isProd && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-white dark:bg-rose-400" />
+                  <span className="w-2 h-2 rounded-full bg-white dark:bg-rose-400" />
                 )}
               </div>
               <div
                 title={snapshot.prod_db}
-                className={`mt-0.5 font-mono-code text-[10.5px] truncate ${
+                className={`mt-1 font-mono-code text-[12px] truncate ${
                   isProd
                     ? "text-rose-100 dark:text-rose-200/90"
                     : "text-ink-subtle"
@@ -539,28 +539,28 @@ export function FlyoutView({
           {inlineConfirm && (
             <form
               onSubmit={(e) => void handleInlineSubmit(e)}
-              className="rounded-xl bg-rose-50/95 dark:bg-surface-prod border border-rose-300 dark:border-rose-500/40 p-2.5 space-y-2 shadow-card"
+              className="rounded-xl bg-rose-50/95 dark:bg-surface-prod border border-rose-300 dark:border-rose-500/40 p-3 space-y-2.5 shadow-card"
             >
               <div className="flex items-center justify-between gap-1.5">
-                <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1">
-                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span className="text-[12px] font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                  <ShieldAlert className="w-4 h-4 shrink-0" />
                   <span>验证生产切换密码</span>
                 </span>
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={closeInlineConfirm}
-                  className="pressable p-0.5 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
+                  className="pressable h-6 w-6 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <div className="flex items-center gap-1.5 text-[10.5px] font-mono-code bg-surface dark:bg-recessed rounded-lg px-2 py-1 border border-rose-200/80 dark:border-hairline">
+              <div className="flex items-center gap-1.5 text-[12px] font-mono-code bg-surface dark:bg-recessed rounded-lg px-2.5 py-1.5 border border-rose-200/80 dark:border-hairline">
                 <span className="truncate text-ink-muted">
                   {inlineConfirm.currentDb}
                 </span>
-                <ArrowRight className="w-3 h-3 text-rose-500 dark:text-rose-400 shrink-0" />
+                <ArrowRight className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400 shrink-0" />
                 <span className="truncate text-rose-700 dark:text-rose-300 font-semibold">
                   {inlineConfirm.targetDb}
                 </span>
@@ -577,41 +577,41 @@ export function FlyoutView({
                   onChange={(e) => setPassword(e.target.value)}
                   disabled={submitting}
                   placeholder="输入密码并按回车"
-                  className="w-full h-8 pl-2.5 pr-8 rounded-lg bg-surface dark:bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400 focus:outline-none text-[12px] text-ink placeholder:text-ink-subtle"
+                  className="w-full h-9 pl-3 pr-9 rounded-lg bg-surface dark:bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400 focus:outline-none text-[13px] text-ink placeholder:text-ink-subtle"
                 />
                 <button
                   type="button"
                   tabIndex={-1}
                   onClick={() => setShowPwd((v) => !v)}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink cursor-pointer"
                 >
                   {showPwd ? (
-                    <EyeOff className="w-3.5 h-3.5" />
+                    <EyeOff className="w-4 h-4" />
                   ) : (
-                    <Eye className="w-3.5 h-3.5" />
+                    <Eye className="w-4 h-4" />
                   )}
                 </button>
               </div>
 
               {pwdError && (
-                <p className="text-[10.5px] text-rose-600 dark:text-rose-300 leading-snug">
+                <p className="text-[12px] text-rose-600 dark:text-rose-300 leading-snug">
                   {pwdError}
                 </p>
               )}
 
-              <div className="flex items-center justify-end gap-1.5">
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   disabled={submitting}
                   onClick={closeInlineConfirm}
-                  className="pressable h-7 px-2.5 rounded-lg bg-surface hover:bg-hover border border-hairline text-[11px] text-ink-secondary cursor-pointer"
+                  className="pressable h-8 px-3 rounded-lg bg-surface hover:bg-hover border border-hairline text-[12px] text-ink-secondary cursor-pointer"
                 >
                   取消
                 </button>
                 <button
                   type="submit"
                   disabled={!password || submitting}
-                  className="pressable h-7 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400 disabled:opacity-40 text-[11px] font-semibold text-white cursor-pointer"
+                  className="pressable h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400 disabled:opacity-40 text-[12px] font-semibold text-white cursor-pointer"
                 >
                   {submitting ? "切换中…" : "确认切生产"}
                 </button>
@@ -621,16 +621,16 @@ export function FlyoutView({
 
           {/* Active DB + Compact Runtime Context */}
           <div
-            className={`rounded-xl border px-2.5 py-2 space-y-1.5 ${
+            className={`rounded-xl border px-3 py-2.5 space-y-2 ${
               isProd
                 ? "bg-surface-prod border-rose-500/20 shadow-card"
                 : "bg-surface border-transparent shadow-card dark:border-hairline"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
                 <Database
-                  className={`w-3.5 h-3.5 shrink-0 ${
+                  className={`w-4 h-4 shrink-0 ${
                     isProd
                       ? "text-rose-500/80 dark:text-rose-400/75"
                       : isDev
@@ -640,7 +640,7 @@ export function FlyoutView({
                 />
                 <span
                   title={snapshot.db_display}
-                  className={`font-mono-code text-[12px] font-bold truncate ${
+                  className={`font-mono-code text-[14px] font-bold truncate ${
                     isProd
                       ? "text-rose-700 dark:text-rose-300"
                       : isDev
@@ -656,15 +656,15 @@ export function FlyoutView({
                   type="button"
                   onClick={() => void handleCopyDb()}
                   title="复制当前库名"
-                  className="pressable h-5 px-1.5 rounded-md text-[10px] text-ink-muted hover:text-ink hover:bg-hover flex items-center gap-1 shrink-0 cursor-pointer"
+                  className="pressable h-7 px-2 rounded-md text-[12px] text-ink-muted hover:text-ink hover:bg-hover flex items-center gap-1 shrink-0 cursor-pointer"
                 >
                   {copied ? (
                     <>
-                      <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                       <span className="text-emerald-700 dark:text-emerald-300">已复制</span>
                     </>
                   ) : (
-                    <Copy className="w-3 h-3" />
+                    <Copy className="w-3.5 h-3.5" />
                   )}
                 </button>
               )}
@@ -674,10 +674,10 @@ export function FlyoutView({
               (snapshot.meta.db_host ||
                 snapshot.meta.app_env ||
                 snapshot.meta.app_debug) && (
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {snapshot.meta.db_host && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-md font-mono-code text-[9.5px] border truncate max-w-[140px] ${
+                      className={`px-2 py-0.5 rounded-md font-mono-code text-[11px] border truncate max-w-[165px] ${
                         hostWarn
                           ? "bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/18 dark:border-amber-400/45 dark:text-amber-200"
                           : "bg-recessed border-hairline text-ink-secondary"
@@ -689,7 +689,7 @@ export function FlyoutView({
                   )}
                   {snapshot.meta.app_env && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-md font-mono-code text-[9.5px] border ${
+                      className={`px-2 py-0.5 rounded-md font-mono-code text-[11px] border ${
                         envWarn
                           ? "bg-amber-50 border-amber-300 text-amber-800 dark:bg-amber-500/18 dark:border-amber-400/45 dark:text-amber-200"
                           : "bg-recessed border-hairline text-ink-secondary"
@@ -700,7 +700,7 @@ export function FlyoutView({
                   )}
                   {snapshot.meta.app_debug && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-md font-mono-code text-[9.5px] border ${
+                      className={`px-2 py-0.5 rounded-md font-mono-code text-[11px] border ${
                         debugWarn
                           ? "bg-rose-50 border-rose-300 text-rose-700 dark:bg-rose-500/20 dark:border-rose-400/50 dark:text-rose-200"
                           : "bg-recessed border-hairline text-ink-secondary"
@@ -713,10 +713,10 @@ export function FlyoutView({
               )}
           </div>
 
-          {/* Compact Quick Alert Strip (concentric 10px / 6px) */}
+          {/* Compact Quick Alert Strip (proportionally weighted segmented bar, 28px hit targets) */}
           {snapshot.initialized && (
-            <div className="flex items-center justify-between gap-1.5 rounded-[10px] bg-recessed border border-hairline p-1">
-              <div className="flex items-center gap-1 min-w-0 flex-1">
+            <div className="flex items-center gap-1 rounded-[10px] bg-recessed border border-hairline p-1">
+              <div className="grid grid-cols-[1.25fr_1fr_1fr_0.75fr] gap-1 min-w-0 flex-1">
                 {QUICK_ALERT_MODES.map((m) => {
                   const active = alertMode === m.id;
                   return (
@@ -725,7 +725,7 @@ export function FlyoutView({
                       type="button"
                       disabled={snapshot.busy || alertUpdating}
                       onClick={() => void handleQuickAlertMode(m.id)}
-                      className={`pressable h-6 px-1.5 rounded-md text-[10px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-45 ${
+                      className={`pressable h-7 px-1 min-w-0 overflow-hidden rounded-md text-[12px] font-medium whitespace-nowrap text-center cursor-pointer disabled:opacity-45 ${
                         active
                           ? m.id === "off"
                             ? "bg-surface text-ink border border-hairline-strong shadow-control dark:bg-elevated"
@@ -749,16 +749,16 @@ export function FlyoutView({
                       ? "恢复全屏警示"
                       : "临时暂停本次警示"
                   }
-                  className={`pressable h-6 w-6 rounded-md flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 ${
+                  className={`pressable h-7 w-7 rounded-md flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-45 ${
                     snapshot.alert_muted
                       ? "bg-rose-500/14 text-rose-700 hover:bg-rose-500/22 border border-rose-400/45 dark:bg-rose-500/20 dark:text-rose-300 dark:hover:bg-rose-500/30 dark:border-rose-400/40"
                       : "bg-surface text-ink-secondary hover:text-ink border border-hairline shadow-control dark:bg-elevated"
                   }`}
                 >
                   {snapshot.alert_muted ? (
-                    <Play className="w-3 h-3 fill-current" />
+                    <Play className="w-3.5 h-3.5 fill-current" />
                   ) : (
-                    <Pause className="w-3 h-3" />
+                    <Pause className="w-3.5 h-3.5" />
                   )}
                 </button>
               )}
@@ -767,30 +767,30 @@ export function FlyoutView({
 
           {/* Compact Cache / Risk / Error Banner */}
           {snapshot.config_cached ? (
-            <div className="rounded-xl bg-amber-50 border border-amber-300 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] text-amber-900 dark:bg-amber-500/12 dark:border-amber-400/30 dark:text-amber-200">
-              <span className="flex items-center gap-1.5 min-w-0 truncate">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+            <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-amber-900 dark:bg-amber-500/12 dark:border-amber-400/30 dark:text-amber-200">
+              <span className="flex items-center gap-2 min-w-0 truncate">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-300" />
                 <span className="truncate">Laravel 配置已缓存</span>
               </span>
               <button
                 type="button"
                 disabled={snapshot.busy}
                 onClick={() => void api.runConfigClear()}
-                className="pressable px-2 py-0.5 rounded-md bg-amber-200/80 hover:bg-amber-300/80 text-amber-950 dark:bg-amber-400/20 dark:hover:bg-amber-400/35 dark:text-amber-100 text-[10px] font-medium shrink-0 flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                className="pressable h-6 px-2.5 rounded-md bg-amber-200/80 hover:bg-amber-300/80 text-amber-950 dark:bg-amber-400/20 dark:hover:bg-amber-400/35 dark:text-amber-100 text-[11px] font-medium shrink-0 flex items-center gap-1 cursor-pointer disabled:opacity-40"
               >
                 <Sparkles className="w-3 h-3" />
                 <span>清除</span>
               </button>
             </div>
           ) : isError ? (
-            <div className="rounded-xl bg-rose-50 border border-rose-300 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] text-rose-800 dark:bg-rose-500/12 dark:border-rose-400/30 dark:text-rose-200">
+            <div className="rounded-xl bg-rose-50 border border-rose-300 px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-rose-800 dark:bg-rose-500/12 dark:border-rose-400/30 dark:text-rose-200">
               <span className="truncate">
                 {snapshot.error_reason || "读取 .env 失败"}
               </span>
               <button
                 type="button"
                 onClick={onOpenSettingsInDashboard}
-                className="pressable px-2 py-0.5 rounded-md bg-rose-600/12 hover:bg-rose-600/20 text-rose-800 dark:bg-white/12 dark:hover:bg-white/20 dark:text-white text-[10px] shrink-0 cursor-pointer"
+                className="pressable h-6 px-2.5 rounded-md bg-rose-600/12 hover:bg-rose-600/20 text-rose-800 dark:bg-white/12 dark:hover:bg-white/20 dark:text-white text-[11px] shrink-0 cursor-pointer"
               >
                 去设置
               </button>
@@ -800,16 +800,16 @@ export function FlyoutView({
               type="button"
               onClick={onExpandDashboard}
               title={snapshot.risk_warnings.join("\n")}
-              className="pressable w-full rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-300/90 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] text-amber-900 dark:bg-amber-500/12 dark:hover:bg-amber-500/18 dark:border-amber-400/30 dark:text-amber-200 text-left cursor-pointer"
+              className="pressable w-full rounded-xl bg-amber-50 hover:bg-amber-100/80 border border-amber-300/90 px-3 py-2 flex items-center justify-between gap-2 text-[12px] text-amber-900 dark:bg-amber-500/12 dark:hover:bg-amber-500/18 dark:border-amber-400/30 dark:text-amber-200 text-left cursor-pointer"
             >
-              <span className="flex items-center gap-1.5 min-w-0 truncate">
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+              <span className="flex items-center gap-2 min-w-0 truncate">
+                <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-300" />
                 <span className="truncate">
                   {snapshot.risk_warnings[0].replace(/^⚠\s*/, "")}
                 </span>
               </span>
               {snapshot.risk_warnings.length > 1 && (
-                <span className="px-1.5 py-0.5 rounded-md bg-amber-200/80 text-amber-950 dark:bg-amber-400/20 dark:text-amber-100 text-[9.5px] tabular-nums shrink-0">
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-200/80 text-amber-950 dark:bg-amber-400/20 dark:text-amber-100 text-[11px] tabular-nums shrink-0">
                   +{snapshot.risk_warnings.length - 1}
                 </span>
               )}
@@ -818,7 +818,7 @@ export function FlyoutView({
         </div>
 
         {/* Magpie-Style Bottom Action Footer */}
-        <div className="px-3 py-2 border-t border-hairline bg-surface/85 dark:bg-surface/55 flex items-center justify-between gap-2">
+        <div className="px-3.5 py-2.5 border-t border-hairline bg-surface/85 dark:bg-surface/55 flex items-center justify-between gap-2">
           {/* Quick Resident Widget Mode Switcher */}
           {snapshot.initialized ? (
             <div
@@ -833,7 +833,7 @@ export function FlyoutView({
                     type="button"
                     disabled={snapshot.busy || widgetUpdating}
                     onClick={() => void handleQuickWidgetMode(item.id)}
-                    className={`pressable h-5 px-1.5 rounded-md text-[10px] font-medium cursor-pointer disabled:opacity-45 ${
+                    className={`pressable h-[26px] px-2 rounded-md text-[12px] font-medium cursor-pointer disabled:opacity-45 ${
                       active
                         ? isProd
                           ? "bg-surface text-rose-700 shadow-control font-semibold dark:bg-rose-500/20 dark:text-rose-200"
@@ -847,7 +847,7 @@ export function FlyoutView({
               })}
             </div>
           ) : (
-            <span className="font-mono-code text-[10px] text-ink-subtle tabular-nums">
+            <span className="font-mono-code text-[11px] text-ink-subtle tabular-nums">
               {snapshot.synced_at}
             </span>
           )}
@@ -857,14 +857,14 @@ export function FlyoutView({
             <button
               type="button"
               onClick={onExpandDashboard}
-              className="pressable h-6 px-2 rounded-md text-[11px] font-medium text-ink-secondary hover:text-ink hover:bg-hover cursor-pointer"
+              className="pressable h-7 px-2.5 rounded-md text-[12px] font-medium text-ink-secondary hover:text-ink hover:bg-hover cursor-pointer"
             >
               打开主窗口
             </button>
             <button
               type="button"
               onClick={() => void api.exitApp()}
-              className="pressable h-6 px-2 rounded-md text-[11px] font-medium text-ink-muted hover:text-rose-600 hover:bg-rose-500/10 dark:hover:text-rose-300 dark:hover:bg-rose-500/15 cursor-pointer"
+              className="pressable h-7 px-2.5 rounded-md text-[12px] font-medium text-ink-muted hover:text-rose-600 hover:bg-rose-500/10 dark:hover:text-rose-300 dark:hover:bg-rose-500/15 cursor-pointer"
             >
               退出
             </button>
@@ -873,9 +873,9 @@ export function FlyoutView({
 
         {/* Inline Toast Overlay */}
         {toast && (
-          <div className="pointer-events-none absolute bottom-11 left-1/2 -translate-x-1/2 z-30 max-w-[310px]">
+          <div className="pointer-events-none absolute bottom-12 left-1/2 -translate-x-1/2 z-30 max-w-[340px]">
             <div
-              className={`px-2.5 py-1 rounded-full text-[10.5px] font-medium shadow-popover border backdrop-blur-md truncate ${
+              className={`px-3 py-1.5 rounded-full text-[12px] font-medium shadow-popover border backdrop-blur-md truncate ${
                 toast.kind === "error"
                   ? "bg-rose-50/95 border-rose-300 text-rose-800 dark:bg-[#2C1217]/95 dark:border-rose-400/50 dark:text-rose-200"
                   : toast.kind === "warning"

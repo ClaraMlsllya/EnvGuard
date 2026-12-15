@@ -380,7 +380,7 @@ export function AlertQuickControl({
     <div ref={containerRef} className="relative shrink-0">
       {/* Split Status Pill Trigger */}
       <div
-        className={`inline-flex items-stretch h-7 rounded-lg overflow-hidden border transition-all duration-150 ${pillContainerTone} ${pillOpenRing}`}
+        className={`inline-flex items-stretch h-8 rounded-lg overflow-hidden border transition-all duration-150 ${pillContainerTone} ${pillOpenRing}`}
       >
         <button
           type="button"
@@ -390,7 +390,7 @@ export function AlertQuickControl({
           aria-controls={open ? popoverId : undefined}
           onClick={() => (open ? closePopover() : setOpen(true))}
           title="快速设置生产环境全屏警示方式"
-          className={`pressable px-2.5 flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+          className={`pressable px-3 flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
             isActivelyWarning
               ? "text-rose-700 hover:bg-rose-100/80 hover:text-rose-900 dark:text-rose-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
               : "text-ink-secondary hover:bg-hover hover:text-ink"
@@ -403,7 +403,7 @@ export function AlertQuickControl({
           )}
           <span>{pillLabel}</span>
           <ChevronDown
-            className={`w-3 h-3 shrink-0 opacity-75 transition-transform duration-150 ${
+            className={`w-3.5 h-3.5 shrink-0 opacity-75 transition-transform duration-150 ${
               open ? "rotate-180" : ""
             }`}
           />
@@ -427,16 +427,16 @@ export function AlertQuickControl({
                   ? "立即恢复生产全屏警示"
                   : "一键临时暂停本次警示（不改偏好）"
               }
-              className={`pressable w-7 flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+              className={`pressable w-8 flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 isActivelyWarning
                   ? "text-rose-600 hover:bg-rose-100 hover:text-rose-900 dark:text-rose-300 dark:hover:bg-white/[0.10] dark:hover:text-white"
                   : "text-ink-secondary hover:bg-hover hover:text-ink"
               }`}
             >
               {snapshot.alert_muted ? (
-                <Play className="w-3 h-3 fill-current" />
+                <Play className="w-3.5 h-3.5 fill-current" />
               ) : (
-                <Pause className="w-3 h-3" />
+                <Pause className="w-3.5 h-3.5" />
               )}
             </button>
           </>
@@ -449,7 +449,7 @@ export function AlertQuickControl({
           id={popoverId}
           role="dialog"
           aria-label="生产全屏警示方式设置"
-          className={`absolute right-0 top-[34px] z-30 w-[276px] max-h-[calc(100vh-120px)] overflow-y-auto rounded-xl p-2.5 border backdrop-blur-xl shadow-popover flex flex-col gap-2.5 ${
+          className={`absolute right-0 top-[38px] z-30 w-[304px] max-h-[calc(100vh-120px)] overflow-y-auto rounded-xl p-3 border backdrop-blur-xl shadow-popover flex flex-col gap-2.5 ${
             isProd
               ? "bg-elevated/98 border-rose-200 ring-1 ring-rose-500/15 dark:border-rose-400/30 dark:ring-rose-500/20"
               : "bg-elevated/98 border-hairline-strong"
@@ -457,11 +457,11 @@ export function AlertQuickControl({
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 px-0.5">
-            <span className="text-[11.5px] font-semibold text-ink">
+            <span className="text-[13px] font-semibold text-ink">
               生产全屏警示方式
             </span>
             <span
-              className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full border leading-none ${
+              className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border leading-none ${
                 isProd
                   ? "text-emerald-700 bg-emerald-50 border-emerald-300 dark:text-emerald-300 dark:bg-emerald-500/12 dark:border-emerald-400/30"
                   : "text-ink-muted bg-recessed border-hairline"
@@ -489,7 +489,7 @@ export function AlertQuickControl({
                   type="button"
                   disabled={disabled}
                   onClick={() => handleSelectMode(opt.id)}
-                  className={`pressable rounded-lg px-2 py-[7px] border flex items-center gap-2 text-left cursor-pointer disabled:opacity-45 ${
+                  className={`pressable rounded-lg px-2.5 py-2 border flex items-center gap-2 text-left cursor-pointer disabled:opacity-45 ${
                     active
                       ? isOff
                         ? "bg-recessed border-hairline-strong shadow-control"
@@ -518,7 +518,7 @@ export function AlertQuickControl({
 
                   <span className="flex flex-col min-w-0">
                     <span
-                      className={`text-[11px] font-semibold leading-tight truncate ${
+                      className={`text-[12px] font-semibold leading-tight truncate ${
                         active && !isOff
                           ? "text-rose-700 dark:text-rose-200"
                           : "text-ink"
@@ -526,7 +526,7 @@ export function AlertQuickControl({
                     >
                       {opt.label}
                     </span>
-                    <span className="text-[9.5px] text-ink-muted leading-tight mt-0.5 truncate">
+                    <span className="text-[11px] text-ink-muted leading-tight mt-0.5 truncate">
                       {opt.sublabel}
                     </span>
                   </span>
@@ -537,10 +537,10 @@ export function AlertQuickControl({
 
           {/* Watermark Fine-Tuning Box */}
           {draft.watermark_enabled && (
-            <div className="rounded-lg bg-recessed border border-hairline px-2.5 py-2 space-y-2">
-              <div className="flex items-center justify-between gap-2 text-[10.5px] text-ink-secondary">
+            <div className="rounded-lg bg-recessed border border-hairline px-3 py-2.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[12px] text-ink-secondary">
                 <span className="shrink-0">水印透明度</span>
-                <div className="flex items-center gap-1.5 flex-1 max-w-[155px]">
+                <div className="flex items-center gap-2 flex-1 max-w-[165px]">
                   <input
                     type="range"
                     min={5}
@@ -567,15 +567,15 @@ export function AlertQuickControl({
                     onMouseUp={flushPersist}
                     onKeyUp={flushPersist}
                     onBlur={flushPersist}
-                    className="flex-1 accent-rose-500 cursor-pointer h-1"
+                    className="flex-1 accent-rose-500 cursor-pointer h-1.5"
                   />
-                  <span className="font-mono-code tabular-nums text-[10.5px] text-rose-600 dark:text-rose-300 w-8 text-right shrink-0">
+                  <span className="font-mono-code tabular-nums text-[12px] text-rose-600 dark:text-rose-300 w-9 text-right shrink-0">
                     {draft.watermark_opacity}%
                   </span>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 text-[10.5px] text-ink-secondary">
+              <div className="flex items-center justify-between gap-2 text-[12px] text-ink-secondary">
                 <span
                   onClick={handleToggleShowDb}
                   className="cursor-pointer select-none"
@@ -589,15 +589,15 @@ export function AlertQuickControl({
                   aria-label="水印下方附带生产库名"
                   disabled={disabled}
                   onClick={handleToggleShowDb}
-                  className={`w-[30px] h-[17px] rounded-full relative transition-colors duration-150 shrink-0 cursor-pointer disabled:opacity-45 ${
+                  className={`w-[32px] h-[18px] rounded-full relative transition-colors duration-150 shrink-0 cursor-pointer disabled:opacity-45 ${
                     draft.watermark_show_db
                       ? "bg-rose-500"
                       : "bg-slate-300 dark:bg-white/15"
                   }`}
                 >
                   <span
-                    className={`block w-[13px] h-[13px] rounded-full bg-white shadow-xs absolute top-[2px] left-[2px] transition-transform duration-150 ${
-                      draft.watermark_show_db ? "translate-x-[13px]" : "translate-x-0"
+                    className={`block w-[14px] h-[14px] rounded-full bg-white shadow-xs absolute top-[2px] left-[2px] transition-transform duration-150 ${
+                      draft.watermark_show_db ? "translate-x-[14px]" : "translate-x-0"
                     }`}
                   />
                 </button>
@@ -611,7 +611,7 @@ export function AlertQuickControl({
               type="button"
               disabled={disabled}
               onClick={handleToggleMute}
-              className={`pressable w-full h-[29px] rounded-lg border text-[11px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${
+              className={`pressable w-full h-8 rounded-lg border text-[12px] font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-45 ${
                 snapshot.alert_muted
                   ? "bg-rose-50 border-rose-300 text-rose-700 hover:bg-rose-100 dark:bg-rose-500/18 dark:border-rose-400/45 dark:text-rose-200 dark:hover:bg-rose-500/28"
                   : "bg-recessed border-hairline text-ink-secondary hover:bg-hover hover:text-ink"

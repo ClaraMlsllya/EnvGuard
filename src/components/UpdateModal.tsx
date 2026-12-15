@@ -65,10 +65,10 @@ export function UpdateModal({
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h2 className="text-[14px] font-bold text-ink leading-tight">
+              <h2 className="text-[15px] font-bold text-ink leading-tight">
                 发现新版本
               </h2>
-              <p className="text-[10.5px] text-ink-muted">
+              <p className="text-[12px] text-ink-muted">
                 下载后自动执行 Ed25519 签名校验
               </p>
             </div>
@@ -77,7 +77,7 @@ export function UpdateModal({
             type="button"
             onClick={onClose}
             disabled={installing}
-            className="pressable p-1 rounded-md text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-35 cursor-pointer"
+            className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-35 flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -96,18 +96,18 @@ export function UpdateModal({
                 v{info.latest_version}
               </span>
             </div>
-            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-surface border border-hairline text-ink-muted">
+            <span className="text-[11px] px-2 py-0.5 rounded-md bg-surface border border-hairline text-ink-muted">
               {info.can_auto_install ? "安装版" : "便携版"}
             </span>
           </div>
 
           {/* Release Notes */}
           {info.notes && info.notes.trim() && (
-            <div className="rounded-xl bg-recessed border border-hairline p-3 space-y-1">
-              <div className="text-[10.5px] font-medium text-ink-muted">
+            <div className="rounded-xl bg-recessed border border-hairline p-3 space-y-1.5">
+              <div className="text-[12px] font-medium text-ink-muted">
                 更新说明
               </div>
-              <div className="text-[11.5px] text-ink-secondary leading-relaxed whitespace-pre-wrap max-h-[140px] overflow-y-auto pr-1">
+              <div className="text-[12px] text-ink-secondary leading-relaxed whitespace-pre-wrap max-h-[150px] overflow-y-auto pr-1">
                 {info.notes.trim()}
               </div>
             </div>
@@ -115,7 +115,7 @@ export function UpdateModal({
 
           {/* Portable edition hint */}
           {!info.can_auto_install && (
-            <div className="rounded-xl bg-sky-50 border border-sky-200 dark:bg-sky-500/10 dark:border-sky-400/25 px-3 py-2 text-[11px] text-sky-800 dark:text-sky-200/90 leading-snug">
+            <div className="rounded-xl bg-sky-50 border border-sky-200 dark:bg-sky-500/10 dark:border-sky-400/25 px-3 py-2 text-[12px] text-sky-800 dark:text-sky-200/90 leading-snug">
               当前运行在绿色便携模式，不支持应用内自动覆盖安装。请前往 GitHub Release 下载新版便携单文件替换即可（配置与备份自动保留）。
             </div>
           )}
@@ -123,7 +123,7 @@ export function UpdateModal({
           {/* Download / Install Progress */}
           {installing && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-ink-secondary">
+              <div className="flex items-center justify-between text-[12px] text-ink-secondary">
                 <span>
                   {isInstallingPhase
                     ? "签名校验通过，正在启动安装程序…"
@@ -154,7 +154,7 @@ export function UpdateModal({
                 />
               </div>
               {progress?.total ? (
-                <div className="text-[10px] font-mono-code tabular-nums text-ink-subtle text-right">
+                <div className="text-[11px] font-mono-code tabular-nums text-ink-subtle text-right">
                   {formatMb(progress.downloaded)} / {formatMb(progress.total)}
                 </div>
               ) : null}
@@ -162,7 +162,7 @@ export function UpdateModal({
           )}
 
           {errorText && (
-            <div className="rounded-lg bg-rose-50 border border-rose-300 dark:bg-rose-500/15 dark:border-rose-400/35 px-3 py-2 text-[11px] text-rose-700 dark:text-rose-200 break-words">
+            <div className="rounded-lg bg-rose-50 border border-rose-300 dark:bg-rose-500/15 dark:border-rose-400/35 px-3 py-2 text-[12px] text-rose-700 dark:text-rose-200 break-words">
               {errorText}
             </div>
           )}
@@ -173,7 +173,7 @@ export function UpdateModal({
               type="button"
               onClick={onOpenRelease}
               disabled={installing}
-              className="pressable h-8 px-2.5 rounded-lg text-[11px] text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+              className="pressable h-9 px-2.5 rounded-lg text-[12px] text-ink-muted hover:text-ink hover:bg-hover disabled:opacity-40 flex items-center gap-1.5 cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               <span>Release 页面</span>
@@ -184,7 +184,7 @@ export function UpdateModal({
                 type="button"
                 onClick={onClose}
                 disabled={installing}
-                className="pressable h-8 px-3 rounded-lg bg-recessed hover:bg-hover border border-hairline disabled:opacity-40 text-[12px] text-ink-secondary hover:text-ink cursor-pointer"
+                className="pressable h-9 px-3.5 rounded-lg bg-recessed hover:bg-hover border border-hairline disabled:opacity-40 text-[13px] text-ink-secondary hover:text-ink cursor-pointer"
               >
                 稍后
               </button>
@@ -193,7 +193,7 @@ export function UpdateModal({
                   type="button"
                   onClick={onInstall}
                   disabled={installing}
-                  className="pressable h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-45 text-white dark:text-[#05130E] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="pressable h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 disabled:opacity-45 text-white dark:text-[#05130E] text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>{installing ? "更新中…" : "立即下载并更新"}</span>
@@ -202,7 +202,7 @@ export function UpdateModal({
                 <button
                   type="button"
                   onClick={onOpenRelease}
-                  className="pressable h-8 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-[#05130E] text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                  className="pressable h-9 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 dark:bg-emerald-500 dark:hover:bg-emerald-400 text-white dark:text-[#05130E] text-[13px] font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
                   <span>前往下载新版</span>

@@ -91,22 +91,22 @@ export function ConfirmModal({
                 <h2 className="text-[15px] font-bold text-rose-700 dark:text-rose-300">
                   {data.title}
                 </h2>
-                <p className="text-[11px] text-ink-muted">{data.subtitle}</p>
+                <p className="text-[12px] text-ink-muted">{data.subtitle}</p>
               </div>
             </div>
             <button
               type="button"
               onClick={onCancel}
               disabled={submitting}
-              className="pressable p-1 rounded-md text-ink-muted hover:text-ink hover:bg-hover cursor-pointer"
+              className="pressable h-7 w-7 rounded-md text-ink-muted hover:text-ink hover:bg-hover flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
 
           {/* Visual Diff Box */}
-          <div className="rounded-xl bg-recessed border border-hairline p-3 space-y-1.5">
-            <div className="text-[10px] uppercase tracking-wider text-ink-subtle">
+          <div className="rounded-xl bg-recessed border border-hairline p-3 space-y-2">
+            <div className="text-[11px] uppercase tracking-wider text-ink-subtle">
               DB_DATABASE 变更预览
             </div>
             <div className="flex items-center gap-2 text-[13px] font-mono-code">
@@ -122,7 +122,7 @@ export function ConfirmModal({
 
           {/* Password Input */}
           <div className="space-y-1.5">
-            <label className="text-[12px] text-ink-secondary flex items-center gap-1.5">
+            <label className="text-[13px] text-ink-secondary flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-rose-500 dark:text-rose-400" />
               <span>输入生产切换密码</span>
             </label>
@@ -137,7 +137,7 @@ export function ConfirmModal({
                 onChange={(e) => setPassword(e.target.value)}
                 disabled={submitting}
                 placeholder="请输入切换密码并按回车确认"
-                className="w-full h-9 pl-3 pr-9 rounded-lg bg-surface dark:bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400 focus:outline-none text-[13px] text-ink placeholder:text-ink-subtle"
+                className="w-full h-10 pl-3 pr-9 rounded-lg bg-surface dark:bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400 focus:outline-none text-[13px] text-ink placeholder:text-ink-subtle"
               />
               <button
                 type="button"
@@ -153,7 +153,7 @@ export function ConfirmModal({
               </button>
             </div>
             {errorText && (
-              <p className="text-[11px] text-rose-600 dark:text-rose-300 leading-snug">
+              <p className="text-[12px] text-rose-600 dark:text-rose-300 leading-snug">
                 {errorText}
               </p>
             )}
@@ -164,14 +164,14 @@ export function ConfirmModal({
               type="button"
               onClick={onCancel}
               disabled={submitting}
-              className="pressable h-8 px-3.5 rounded-lg bg-recessed hover:bg-hover border border-hairline text-[12px] text-ink-secondary hover:text-ink cursor-pointer"
+              className="pressable h-9 px-4 rounded-lg bg-recessed hover:bg-hover border border-hairline text-[13px] text-ink-secondary hover:text-ink cursor-pointer"
             >
               取消
             </button>
             <button
               type="submit"
               disabled={!password || submitting}
-              className="pressable h-8 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400 disabled:opacity-40 text-[12px] font-semibold text-white cursor-pointer"
+              className="pressable h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400 disabled:opacity-40 text-[13px] font-semibold text-white cursor-pointer"
             >
               {submitting
                 ? "执行中…"

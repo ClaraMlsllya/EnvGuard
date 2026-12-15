@@ -892,8 +892,16 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
     let window = WindowConfig {
         x: coord("x"),
         y: coord("y"),
-        width: dim("width", 480, 3840),
-        height: dim("height", 480, 2160),
+        width: dim(
+            "width",
+            crate::panel::DASHBOARD_MIN_W_U32,
+            crate::panel::DASHBOARD_MAX_W_U32,
+        ),
+        height: dim(
+            "height",
+            crate::panel::DASHBOARD_MIN_H_U32,
+            crate::panel::DASHBOARD_MAX_H_U32,
+        ),
         topmost: window_obj
             .and_then(|w| w.get("topmost"))
             .and_then(|v| v.as_bool())
@@ -1328,5 +1336,24 @@ mod tests {
             "project": { "path": "C:/demo" }
         });
         assert_eq!(validate_raw(bogus).unwrap().theme_mode, "system");
+    }
+
+    #[test]
+    fn test_legacy_window_dimensions_clamped_to_current_minimum() {
+        let legacy = serde_json::json!({
+            "project": { "path": "C:/demo" },
+            "window": { "width": 480, "height": 480 }
+        });
+        let cfg = validate_raw(legacy).unwrap();
+        assert_eq!(cfg.window.width, Some(crate::panel::DASHBOARD_MIN_W_U32));
+        assert_eq!(cfg.window.height, Some(crate::panel::DASHBOARD_MIN_H_U32));
+
+        let custom = serde_json::json!({
+            "project": { "path": "C:/demo" },
+            "window": { "width": 640, "height": 700 }
+        });
+        let cfg_custom = validate_raw(custom).unwrap();
+        assert_eq!(cfg_custom.window.width, Some(640));
+        assert_eq!(cfg_custom.window.height, Some(700));
     }
 }
