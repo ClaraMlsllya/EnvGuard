@@ -46,6 +46,7 @@ export function App() {
   const [confirmError, setConfirmError] = useState("");
   const [shakeKey, setShakeKey] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [trustingHost, setTrustingHost] = useState(false);
   const [toast, setToast] = useState<ToastPayload | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
@@ -384,6 +385,19 @@ export function App() {
     }
   };
 
+  const handleTrustHost = async (host: string) => {
+    if (trustingHost) return;
+    setTrustingHost(true);
+    try {
+      const next = await api.trustDevHost(host);
+      setSnapshot(next);
+    } catch (err) {
+      showToast(String(err), "error");
+    } finally {
+      setTrustingHost(false);
+    }
+  };
+
   if (!snapshot) {
     return <div className="w-full h-full bg-canvas" />;
   }
@@ -501,56 +515,68 @@ export function App() {
 
       {/* Main Bento Dashboard */}
       <main className="flex-1 flex flex-col p-3.5 gap-2.5 min-h-0">
-        {/* Bento 1: Hero Status & Recessed Dual-DB Switcher */}
+        {/* Bento 1: Sleek Status Brow & Fluid Dual-DB Switcher */}
         <section
-          className={`rounded-[14px] p-4 border transition-[background-color,border-color,box-shadow] duration-200 space-y-3.5 shrink-0 ${
+          className={`rounded-[14px] p-3.5 border transition-[background-color,border-color,box-shadow] duration-200 space-y-3 shrink-0 ${
             isProd
               ? "bg-surface-prod border-rose-500/40 dark:border-rose-500/50 prod-card-pulse"
               : "bg-surface border-transparent shadow-card dark:border-hairline"
           }`}
         >
-          {/* Header Row */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                {isProd ? (
-                  <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
-                ) : isDev ? (
-                  <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-5 h-5 text-amber-500 dark:text-amber-400 shrink-0" />
-                )}
-                <h1
-                  className={`text-[22px] font-bold tracking-tight leading-tight ${
-                    isProd
-                      ? "text-rose-600 dark:text-rose-400"
-                      : isDev
-                        ? "text-ink"
-                        : snapshot.level === "unknown"
-                          ? "text-amber-700 dark:text-amber-300"
-                          : "text-ink-secondary"
+          {/* Compact Status Brow (no redundant H1 repeating the active segment) */}
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-ink-muted">
+              {isProd ? (
+                <ShieldAlert className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+              ) : isDev ? (
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+              )}
+
+              {(snapshot.level === "unknown" || isError) && (
+                <span
+                  className={`font-semibold whitespace-nowrap ${
+                    snapshot.level === "unknown"
+                      ? "text-amber-700 dark:text-amber-300"
+                      : "text-ink-secondary"
                   }`}
                 >
                   {snapshot.badge}
-                </h1>
-              </div>
+                </span>
+              )}
 
-              <p className="mt-1.5 text-[12px] text-ink-muted flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              {snapshot.db_value ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyDb()}
+                  title={`单击复制当前 ${snapshot.env_field} (${snapshot.db_value})`}
+                  className="group pressable inline-flex items-center gap-1 px-1.5 py-0.5 -ml-1 rounded-md hover:bg-hover text-ink-secondary hover:text-ink whitespace-nowrap cursor-pointer"
+                >
+                  <span>监听 {snapshot.env_field}</span>
+                  {copied ? (
+                    <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  ) : (
+                    <Copy className="w-3 h-3 opacity-45 group-hover:opacity-90 transition-opacity shrink-0" />
+                  )}
+                </button>
+              ) : (
                 <span className="whitespace-nowrap">
                   监听 {snapshot.env_field}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span className="whitespace-nowrap tabular-nums">
-                  {snapshot.watch_mode === "notify"
-                    ? "实时文件监听"
-                    : `每 ${snapshot.poll_ms}ms 轮询`}
+              )}
+
+              <span aria-hidden="true">·</span>
+              <span className="whitespace-nowrap tabular-nums">
+                {snapshot.watch_mode === "notify"
+                  ? "实时文件监听"
+                  : `每 ${snapshot.poll_ms}ms 轮询`}
+              </span>
+              {snapshot.is_wsl && (
+                <span className="whitespace-nowrap px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-700 border border-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-400/25 text-[11px] leading-none">
+                  WSL{snapshot.wsl_distro ? ` · ${snapshot.wsl_distro}` : ""}
                 </span>
-                {snapshot.is_wsl && (
-                  <span className="whitespace-nowrap px-1.5 py-0.5 rounded-md bg-sky-500/10 text-sky-700 border border-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-400/25 text-[11px] leading-none">
-                    WSL{snapshot.wsl_distro ? ` · ${snapshot.wsl_distro}` : ""}
-                  </span>
-                )}
-              </p>
+              )}
             </div>
 
             <AlertQuickControl
@@ -574,85 +600,95 @@ export function App() {
             prodDb={snapshot.prod_db}
             devPlaceholder="未配置开发库"
             prodPlaceholder="未配置生产库"
+            hasRiskWarning={isDev && snapshot.risk_warnings.length > 0}
             disabled={!canSwitch}
             onSelect={(target) => void handleSwitchClick(target)}
           />
         </section>
 
-        {/* Bento 2: Active Database & Runtime Context Metrics */}
+        {/* Bento 2: Runtime Context Metrics (Active DB bar shown only when unmatched/error to avoid duplicating the switcher) */}
         <section
-          className={`rounded-[14px] p-3.5 border space-y-2.5 shrink-0 ${
+          className={`rounded-[14px] p-3 border space-y-2.5 shrink-0 ${
             isProd
               ? "bg-surface-prod border-rose-500/22 shadow-card"
               : "bg-surface border-transparent shadow-card dark:border-hairline"
           }`}
         >
-          {/* Active DB Row */}
-          <div className="rounded-lg bg-recessed border border-hairline px-3 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Database
-                className={`w-4 h-4 shrink-0 ${
-                  isProd
-                    ? "text-rose-500 dark:text-rose-400/80"
-                    : isDev
-                      ? "text-emerald-600 dark:text-emerald-400/80"
-                      : "text-ink-subtle"
-                }`}
-              />
-              <span className="text-[11px] font-mono-code uppercase tracking-wider text-ink-subtle shrink-0">
-                DB
-              </span>
-              <span
-                className={`font-mono-code text-[16px] font-bold truncate ${
-                  isProd
-                    ? "text-rose-700 dark:text-rose-300"
-                    : isDev
-                      ? "text-emerald-700 dark:text-emerald-300"
-                      : snapshot.level === "unknown"
-                        ? "text-amber-700 dark:text-amber-300"
-                        : "text-ink-secondary"
-                }`}
-                title={snapshot.db_display}
-              >
-                {snapshot.db_display}
-              </span>
-            </div>
+          {(snapshot.level === "unknown" || isError) && (
+            <div className="rounded-lg bg-recessed border border-hairline px-3 py-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Database className="w-4 h-4 shrink-0 text-ink-subtle" />
+                <span className="text-[11px] font-mono-code uppercase tracking-wider text-ink-subtle shrink-0">
+                  DB
+                </span>
+                <span
+                  className={`font-mono-code text-[15px] font-bold truncate ${
+                    snapshot.level === "unknown"
+                      ? "text-amber-700 dark:text-amber-300"
+                      : "text-ink-secondary"
+                  }`}
+                  title={snapshot.db_display}
+                >
+                  {snapshot.db_display}
+                </span>
+              </div>
 
-            {snapshot.db_value && (
-              <button
-                type="button"
-                onClick={() => void handleCopyDb()}
-                title="复制当前库名"
-                className="pressable h-7 px-2.5 rounded-md text-[12px] text-ink-muted hover:text-ink hover:bg-hover flex items-center gap-1 shrink-0 cursor-pointer"
-              >
-                {copied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span className="text-emerald-700 dark:text-emerald-300">已复制</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>复制</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
+              {snapshot.db_value && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyDb()}
+                  title="复制当前库名"
+                  className="pressable h-7 px-2.5 rounded-md text-[12px] text-ink-muted hover:text-ink hover:bg-hover flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                      <span className="text-emerald-700 dark:text-emerald-300">
+                        已复制
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>复制</span>
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
 
           {/* 3-Column Runtime Meta Cards */}
           {!isError && (
             <div className="grid grid-cols-3 gap-2">
-              <div
-                title={`DB_HOST=${hostValue}`}
-                className={`rounded-lg px-3 py-2 border min-w-0 ${
+              <button
+                type="button"
+                disabled={!snapshot.meta.db_host}
+                onClick={() => {
+                  if (!snapshot.meta.db_host) return;
+                  void navigator.clipboard
+                    .writeText(hostValue)
+                    .then(() => showToast(`已复制主机地址：${hostValue}`, "info"))
+                    .catch(() => showToast("复制失败", "error"));
+                }}
+                title={
+                  snapshot.meta.db_host
+                    ? `单击复制 DB_HOST:DB_PORT (${hostValue})`
+                    : `DB_HOST=${hostValue}`
+                }
+                className={`group rounded-lg px-3 py-2 border min-w-0 text-left transition-colors ${
+                  snapshot.meta.db_host ? "cursor-pointer" : "cursor-default"
+                } ${
                   hostWarn
-                    ? "bg-amber-50 border-amber-300 dark:bg-amber-500/14 dark:border-amber-400/45"
-                    : "bg-recessed border-hairline"
+                    ? "bg-amber-50 hover:bg-amber-100/80 border-amber-300 dark:bg-amber-500/14 dark:hover:bg-amber-500/20 dark:border-amber-400/45"
+                    : "bg-recessed hover:bg-hover border-hairline"
                 }`}
               >
-                <div className="text-[11px] uppercase tracking-wider text-ink-subtle">
-                  DB_HOST
+                <div className="flex items-center justify-between gap-1 text-[11px] uppercase tracking-wider text-ink-subtle">
+                  <span>DB_HOST</span>
+                  {snapshot.meta.db_host && (
+                    <Copy className="w-3 h-3 opacity-0 group-hover:opacity-75 transition-opacity shrink-0" />
+                  )}
                 </div>
                 <div
                   className={`mt-0.5 font-mono-code text-[13px] font-medium truncate ${
@@ -663,7 +699,7 @@ export function App() {
                 >
                   {hostValue}
                 </div>
-              </div>
+              </button>
 
               <div
                 className={`rounded-lg px-3 py-2 border min-w-0 ${
@@ -712,31 +748,60 @@ export function App() {
 
         {/* Bento 3: Scrollable Warnings / Cache / Errors */}
         <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
-          {snapshot.risk_warnings.map((rw, idx) => (
-            <div
-              key={`risk-${idx}`}
-              className="rounded-xl px-3 py-2.5 text-[12px] leading-snug flex items-start gap-2 bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-500/12 dark:border-amber-400/35 dark:text-amber-200 font-medium"
-              title={rw}
-            >
-              <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-300 mt-0.5" />
-              <span className="break-words min-w-0">
-                {rw.replace(/^⚠\s*/, "")}
-              </span>
-            </div>
-          ))}
+          {snapshot.risk_warnings.map((rw, idx) => {
+            const isFatal = rw.includes("APP_DEBUG");
+            return (
+              <div
+                key={`risk-${idx}`}
+                className={`rounded-xl px-3 py-2.5 text-[12px] leading-snug flex items-start justify-between gap-2 font-medium ${
+                  isFatal
+                    ? "bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-500/14 dark:border-rose-400/35 dark:text-rose-200"
+                    : "bg-amber-50 border border-amber-300 text-amber-900 dark:bg-amber-500/12 dark:border-amber-400/35 dark:text-amber-200"
+                }`}
+                title={rw}
+              >
+                <span className="flex items-start gap-2 min-w-0">
+                  <ShieldAlert
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      isFatal
+                        ? "text-rose-600 dark:text-rose-300"
+                        : "text-amber-600 dark:text-amber-300"
+                    }`}
+                  />
+                  <span className="break-words min-w-0">
+                    {rw.replace(/^⚠\s*/, "")}
+                  </span>
+                </span>
+                {isDev && rw.includes("DB_HOST") && snapshot.meta.db_host && (
+                  <button
+                    type="button"
+                    disabled={snapshot.busy || trustingHost}
+                    onClick={() => void handleTrustHost(snapshot.meta.db_host!)}
+                    title={`将 ${snapshot.meta.db_host} 加入当前项目的信任开发主机白名单`}
+                    className="pressable h-7 px-2.5 rounded-md bg-amber-200/85 hover:bg-amber-300 text-amber-950 dark:bg-amber-400/20 dark:hover:bg-amber-400/35 dark:text-amber-100 text-[12px] font-medium shrink-0 whitespace-nowrap cursor-pointer flex items-center gap-1 disabled:opacity-45"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>{trustingHost ? "处理中…" : "信任此主机"}</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
 
           {snapshot.warnings.map((w, idx) => (
             <div
               key={`${w}-${idx}`}
               className={`rounded-xl px-3 py-2.5 text-[12px] leading-snug flex items-center justify-between gap-2 ${
-                isProd && idx === 0
+                isError
                   ? "bg-rose-50 border border-rose-300 text-rose-800 dark:bg-rose-500/14 dark:border-rose-400/35 dark:text-rose-200"
                   : "bg-amber-50 border border-amber-300/80 text-amber-900 dark:bg-amber-500/10 dark:border-amber-400/25 dark:text-amber-200"
               }`}
             >
               <span className="flex items-start gap-2 min-w-0">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="break-words min-w-0">{w}</span>
+                <span className="break-words min-w-0">
+                  {w.replace(/^⚠\s*/, "")}
+                </span>
               </span>
 
               {snapshot.config_cached && w.includes("配置已缓存") && (

@@ -66,6 +66,61 @@ fn default_theme_mode() -> String {
     "system".to_string()
 }
 
+pub fn normalize_trusted_host(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed)
+        .trim()
+        .to_lowercase();
+    if unbracketed.is_empty()
+        || unbracketed.chars().count() > 255
+        || unbracketed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    Some(unbracketed)
+}
+
+pub fn same_project_path(a: &str, b: &str) -> bool {
+    fn norm(raw: &str) -> String {
+        let mut s = raw.trim().replace('/', "\\");
+        while s.len() > 1 && s.ends_with('\\') && !s.ends_with(":\\") {
+            s.pop();
+        }
+        #[cfg(windows)]
+        {
+            s.to_ascii_lowercase()
+        }
+        #[cfg(not(windows))]
+        {
+            s
+        }
+    }
+    let na = norm(a);
+    let nb = norm(b);
+    !na.is_empty() && na == nb
+}
+
+pub fn normalize_trusted_hosts(raw: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in raw {
+        if let Some(norm) = normalize_trusted_host(item) {
+            if seen.insert(norm.clone()) {
+                out.push(norm);
+                if out.len() >= 64 {
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn normalize_theme_mode(raw: &str) -> String {
     match raw.trim().to_lowercase().as_str() {
         "light" => "light".to_string(),
@@ -148,6 +203,8 @@ pub struct ProjectConfig {
     pub prod_values: Vec<String>,
     #[serde(default = "default_post_switch_commands")]
     pub post_switch_commands: Vec<Vec<String>>,
+    #[serde(default)]
+    pub trusted_dev_hosts: Vec<String>,
 }
 
 impl ProjectConfig {
@@ -259,6 +316,7 @@ pub fn default_config(project_path: &str) -> AppConfig {
             dev_values: vec![DEFAULT_DEV_DB.to_string()],
             prod_values: vec![DEFAULT_PROD_DB.to_string()],
             post_switch_commands: default_post_switch_commands(),
+            trusted_dev_hosts: Vec::new(),
         },
     }
 }
@@ -954,6 +1012,18 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(default_env_field);
 
+    let trusted_dev_hosts = project_val
+        .get("trusted_dev_hosts")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            let items: Vec<String> = arr
+                .iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect();
+            normalize_trusted_hosts(&items)
+        })
+        .unwrap_or_default();
+
     Ok(AppConfig {
         poll_ms,
         php_bin,
@@ -983,6 +1053,7 @@ pub fn validate_raw(raw: serde_json::Value) -> Result<AppConfig, ConfigError> {
             dev_values,
             prod_values,
             post_switch_commands: commands,
+            trusted_dev_hosts,
         },
     })
 }
@@ -1355,5 +1426,38 @@ mod tests {
         let cfg_custom = validate_raw(custom).unwrap();
         assert_eq!(cfg_custom.window.width, Some(640));
         assert_eq!(cfg_custom.window.height, Some(700));
+    }
+
+    #[test]
+    fn test_trusted_dev_hosts_normalization_and_round_trip() {
+        let raw = serde_json::json!({
+            "project": {
+                "path": "C:/demo",
+                "trusted_dev_hosts": [
+                    " 100.64.0.2 ",
+                    "DB.DEV.INTERNAL",
+                    "db.dev.internal",
+                    "[fd00::1]",
+                    "FD00::1",
+                    "",
+                    "bad host\n"
+                ]
+            }
+        });
+        let cfg = validate_raw(raw).unwrap();
+        assert_eq!(
+            cfg.project.trusted_dev_hosts,
+            vec![
+                "100.64.0.2".to_string(),
+                "db.dev.internal".to_string(),
+                "fd00::1".to_string(),
+            ]
+        );
+        assert!(same_project_path(r"E:\MyApp\", r"e:/myapp"));
+        assert!(same_project_path(
+            r"\\wsl.localhost\Ubuntu-22.04\home\app\",
+            r"\\wsl.localhost\Ubuntu-22.04\home\app"
+        ));
+        assert!(!same_project_path(r"E:\MyApp", r"E:\OtherApp"));
     }
 }

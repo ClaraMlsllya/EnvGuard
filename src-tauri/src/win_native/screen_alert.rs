@@ -5,7 +5,7 @@
 //! Built directly on Win32 `UpdateLayeredWindow` (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE`)
 //! instead of full-screen transparent WebView2 windows: ultra-low RAM, true click-through, zero focus theft.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{mpsc, Arc};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,26 +45,30 @@ enum AlertCmd {
 pub struct ScreenAlertController {
     tx: mpsc::Sender<AlertCmd>,
     active: Arc<AtomicBool>,
+    main_hwnd: Arc<AtomicIsize>,
 }
 
 impl ScreenAlertController {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel::<AlertCmd>();
         let active = Arc::new(AtomicBool::new(false));
+        let main_hwnd = Arc::new(AtomicIsize::new(0));
         let active_clone = Arc::clone(&active);
+        let main_hwnd_clone = Arc::clone(&main_hwnd);
 
         #[cfg(target_os = "windows")]
         {
             std::thread::Builder::new()
                 .name("envguard-screen-alert".into())
                 .spawn(move || {
-                    win_impl::run_alert_thread(rx, active_clone);
+                    win_impl::run_alert_thread(rx, active_clone, main_hwnd_clone);
                 })
                 .ok();
         }
 
         #[cfg(not(target_os = "windows"))]
         {
+            let _ = main_hwnd_clone;
             std::thread::spawn(move || {
                 while let Ok(cmd) = rx.recv() {
                     match cmd {
@@ -78,7 +82,15 @@ impl ScreenAlertController {
             });
         }
 
-        Self { tx, active }
+        Self {
+            tx,
+            active,
+            main_hwnd,
+        }
+    }
+
+    pub fn set_main_hwnd(&self, hwnd: isize) {
+        self.main_hwnd.store(hwnd, Ordering::SeqCst);
     }
 
     pub fn show(&self, style: AlertStyle) {
@@ -120,7 +132,7 @@ mod win_impl {
     use crate::win_native::monitor::{all_monitor_rects, ScreenRect};
     use std::ffi::c_void;
     use std::mem::size_of;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use std::sync::{mpsc, Arc};
     use std::time::{Duration, Instant};
     use windows::core::PCWSTR;
@@ -134,11 +146,13 @@ mod win_impl {
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, LoadCursorW,
-        PeekMessageW, RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage,
-        UpdateLayeredWindow, HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE, SWP_NOACTIVATE, SWP_NOSIZE,
-        SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_DISPLAYCHANGE, WNDCLASSW, WS_EX_LAYERED,
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowLongW,
+        IsIconic, IsWindow, IsWindowVisible, LoadCursorW, PeekMessageW, RegisterClassW,
+        SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow, GWL_EXSTYLE,
+        HWND_TOPMOST, IDC_ARROW, MSG, PM_REMOVE, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WM_DISPLAYCHANGE,
+        WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        WS_EX_TRANSPARENT, WS_POPUP,
     };
 
     const WATERMARK_ANGLE_TENTHS: i32 = 220; // 22.0° counterclockwise (bottom-left -> top-right)
@@ -193,10 +207,11 @@ mod win_impl {
         style: AlertStyle,
         phase: f64,
         zorder_counter: u32,
+        main_hwnd: Arc<AtomicIsize>,
     }
 
     impl AlertState {
-        fn new() -> Option<Self> {
+        fn new(main_hwnd: Arc<AtomicIsize>) -> Option<Self> {
             unsafe {
                 let hmod = GetModuleHandleW(None).ok()?;
                 let hinstance: HINSTANCE = hmod.into();
@@ -218,7 +233,69 @@ mod win_impl {
                     style: AlertStyle::default(),
                     phase: 0.0,
                     zorder_counter: 0,
+                    main_hwnd,
                 })
+            }
+        }
+
+        /// Keep overlays in the TOPMOST band above all third-party windows while staying strictly
+        /// behind EnvGuard's own visible, non-minimized topmost window (Dashboard / Flyout / Settings)
+        /// so the watermark never obscures EnvGuard's own controls or warnings.
+        fn overlay_insert_after(&self) -> HWND {
+            let raw = self.main_hwnd.load(Ordering::SeqCst);
+            if raw != 0 {
+                let main = HWND(raw as *mut c_void);
+                unsafe {
+                    if IsWindow(main).as_bool()
+                        && IsWindowVisible(main).as_bool()
+                        && !IsIconic(main).as_bool()
+                    {
+                        let ex_style = GetWindowLongW(main, GWL_EXSTYLE) as u32;
+                        if (ex_style & WS_EX_TOPMOST.0) != 0 {
+                            return main;
+                        }
+                    }
+                }
+            }
+            HWND_TOPMOST
+        }
+
+        /// Atomically place an overlay window into the TOPMOST band immediately beneath EnvGuard's
+        /// visible topmost window (or at `HWND_TOPMOST`), guarding against cross-thread TOCTOU
+        /// demotion if `main_hwnd` loses `WS_EX_TOPMOST` concurrently.
+        fn place_overlay_zorder(
+            &self,
+            hwnd: HWND,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            flags: SET_WINDOW_POS_FLAGS,
+        ) {
+            let insert_after = self.overlay_insert_after();
+            unsafe {
+                if insert_after != HWND_TOPMOST {
+                    // Win32 SetWindowPos(non_topmost, topmost_hwnd) does NOT promote a non-topmost
+                    // window back to WS_EX_TOPMOST; self-heal to HWND_TOPMOST first if needed.
+                    let cur_ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+                    if (cur_ex & WS_EX_TOPMOST.0) == 0 {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
+                }
+                let ok = SetWindowPos(hwnd, insert_after, x, y, w, h, flags).is_ok();
+                let still_topmost =
+                    (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0) != 0;
+                if !ok || !still_topmost {
+                    let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, flags);
+                }
             }
         }
 
@@ -310,30 +387,27 @@ mod win_impl {
                         let idx = cursor;
                         cursor += 1;
                         watermark_indices.push(idx);
-                        unsafe {
-                            let _ = SetWindowPos(
-                                self.windows[idx].hwnd,
-                                HWND_TOPMOST,
-                                tx,
-                                ty,
-                                wm_plan.tile_w,
-                                wm_plan.tile_h,
-                                SWP_NOACTIVATE,
-                            );
-                        }
+                        let hwnd = self.windows[idx].hwnd;
+                        self.place_overlay_zorder(
+                            hwnd,
+                            tx,
+                            ty,
+                            wm_plan.tile_w,
+                            wm_plan.tile_h,
+                            SWP_NOACTIVATE,
+                        );
                         self.update_layer(idx, tx, ty, wm_plan.tile_w, wm_plan.tile_h, &stamp_pixels);
                         unsafe {
-                            let _ = ShowWindow(self.windows[idx].hwnd, SW_SHOWNOACTIVATE);
-                            let _ = SetWindowPos(
-                                self.windows[idx].hwnd,
-                                HWND_TOPMOST,
-                                tx,
-                                ty,
-                                wm_plan.tile_w,
-                                wm_plan.tile_h,
-                                SWP_NOACTIVATE,
-                            );
+                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                         }
+                        self.place_overlay_zorder(
+                            hwnd,
+                            tx,
+                            ty,
+                            wm_plan.tile_w,
+                            wm_plan.tile_h,
+                            SWP_NOACTIVATE,
+                        );
                     }
                 }
 
@@ -375,30 +449,13 @@ mod win_impl {
                         cursor += 1;
                         base_indices[i] = idx;
                         let pixels = make_base_bitmap(w, h, edge);
-                        unsafe {
-                            let _ = SetWindowPos(
-                                self.windows[idx].hwnd,
-                                HWND_TOPMOST,
-                                x,
-                                y,
-                                w,
-                                h,
-                                SWP_NOACTIVATE,
-                            );
-                        }
+                        let hwnd = self.windows[idx].hwnd;
+                        self.place_overlay_zorder(hwnd, x, y, w, h, SWP_NOACTIVATE);
                         self.update_layer(idx, x, y, w, h, &pixels);
                         unsafe {
-                            let _ = ShowWindow(self.windows[idx].hwnd, SW_SHOWNOACTIVATE);
-                            let _ = SetWindowPos(
-                                self.windows[idx].hwnd,
-                                HWND_TOPMOST,
-                                x,
-                                y,
-                                w,
-                                h,
-                                SWP_NOACTIVATE,
-                            );
+                            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                         }
+                        self.place_overlay_zorder(hwnd, x, y, w, h, SWP_NOACTIVATE);
                     }
 
                     let hl_specs = [
@@ -414,20 +471,11 @@ mod win_impl {
                         cursor += 1;
                         highlight_indices[i] = idx;
                         let pixels = make_highlight_bitmap(w, h, edge);
-                        unsafe {
-                            let _ = SetWindowPos(
-                                self.windows[idx].hwnd,
-                                HWND_TOPMOST,
-                                x,
-                                y,
-                                w,
-                                h,
-                                SWP_NOACTIVATE,
-                            );
-                        }
+                        let hwnd = self.windows[idx].hwnd;
+                        self.place_overlay_zorder(hwnd, x, y, w, h, SWP_NOACTIVATE);
                         self.update_layer(idx, x, y, w, h, &pixels);
                         unsafe {
-                            let _ = ShowWindow(self.windows[idx].hwnd, SW_HIDE);
+                            let _ = ShowWindow(hwnd, SW_HIDE);
                         }
                     }
 
@@ -516,17 +564,7 @@ mod win_impl {
             for g in &self.groups {
                 for &wm_idx in &g.watermark_indices {
                     let wm = &self.windows[wm_idx];
-                    unsafe {
-                        let _ = SetWindowPos(
-                            wm.hwnd,
-                            HWND_TOPMOST,
-                            wm.x,
-                            wm.y,
-                            wm.w,
-                            wm.h,
-                            SWP_NOACTIVATE,
-                        );
-                    }
+                    self.place_overlay_zorder(wm.hwnd, wm.x, wm.y, wm.w, wm.h, SWP_NOACTIVATE);
                 }
             }
         }
@@ -540,11 +578,22 @@ mod win_impl {
                 self.reassert_watermarks_topmost();
             }
 
-            for g in &mut self.groups {
-                let Some((base_indices, highlight_indices)) = g.border_indices else {
-                    continue;
+            let group_count = self.groups.len();
+            for gi in 0..group_count {
+                let (base_indices, highlight_indices, mon, thickness, highlight_len, prev_edge) = {
+                    let g = &self.groups[gi];
+                    let Some((base_indices, highlight_indices)) = g.border_indices else {
+                        continue;
+                    };
+                    (
+                        base_indices,
+                        highlight_indices,
+                        g.rect,
+                        g.thickness,
+                        g.highlight_len,
+                        g.active_edge,
+                    )
                 };
-                let mon = g.rect;
                 let mw = mon.width as f64;
                 let mh = mon.height as f64;
                 let perimeter = 2.0 * (mw + mh);
@@ -553,42 +602,42 @@ mod win_impl {
                 }
                 let dist = (self.phase % 1.0) * perimeter;
                 let (edge, nx, ny) = if dist < mw {
-                    let x = mon.x + (dist as i32) - g.highlight_len / 2;
-                    (0usize, x.clamp(mon.x, mon.right() - g.highlight_len), mon.y)
+                    let x = mon.x + (dist as i32) - highlight_len / 2;
+                    (0usize, x.clamp(mon.x, mon.right() - highlight_len), mon.y)
                 } else if dist < mw + mh {
                     let d = (dist - mw) as i32;
-                    let y = mon.y + d - g.highlight_len / 2;
+                    let y = mon.y + d - highlight_len / 2;
                     (
                         1usize,
-                        mon.right() - g.thickness,
-                        y.clamp(mon.y, mon.bottom() - g.highlight_len),
+                        mon.right() - thickness,
+                        y.clamp(mon.y, mon.bottom() - highlight_len),
                     )
                 } else if dist < 2.0 * mw + mh {
                     let d = (dist - mw - mh) as i32;
-                    let x = mon.right() - d - g.highlight_len / 2;
+                    let x = mon.right() - d - highlight_len / 2;
                     (
                         2usize,
-                        x.clamp(mon.x, mon.right() - g.highlight_len),
-                        mon.bottom() - g.thickness,
+                        x.clamp(mon.x, mon.right() - highlight_len),
+                        mon.bottom() - thickness,
                     )
                 } else {
                     let d = (dist - 2.0 * mw - mh) as i32;
-                    let y = mon.bottom() - d - g.highlight_len / 2;
+                    let y = mon.bottom() - d - highlight_len / 2;
                     (
                         3usize,
                         mon.x,
-                        y.clamp(mon.y, mon.bottom() - g.highlight_len),
+                        y.clamp(mon.y, mon.bottom() - highlight_len),
                     )
                 };
 
-                if g.active_edge != Some(edge) {
-                    if let Some(prev) = g.active_edge {
+                if prev_edge != Some(edge) {
+                    if let Some(prev) = prev_edge {
                         let prev_hwnd = self.windows[highlight_indices[prev]].hwnd;
                         unsafe {
                             let _ = ShowWindow(prev_hwnd, SW_HIDE);
                         }
                     }
-                    g.active_edge = Some(edge);
+                    self.groups[gi].active_edge = Some(edge);
                     let cur_hwnd = self.windows[highlight_indices[edge]].hwnd;
                     unsafe {
                         let _ = ShowWindow(cur_hwnd, SW_SHOWNOACTIVATE);
@@ -596,46 +645,23 @@ mod win_impl {
                 }
 
                 let hl_hwnd = self.windows[highlight_indices[edge]].hwnd;
-                unsafe {
-                    let _ = SetWindowPos(
-                        hl_hwnd,
-                        HWND_TOPMOST,
-                        nx,
-                        ny,
-                        0,
-                        0,
-                        SWP_NOSIZE | SWP_NOACTIVATE,
-                    );
-                }
+                self.place_overlay_zorder(hl_hwnd, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
 
                 // Periodically reassert TOPMOST on all 4 base border edges so Windows taskbar
                 // does not cover the bottom border after user clicks on the taskbar/tray.
                 if self.zorder_counter.is_multiple_of(15) {
                     for base_idx in base_indices {
                         let base = &self.windows[base_idx];
-                        unsafe {
-                            let _ = SetWindowPos(
-                                base.hwnd,
-                                HWND_TOPMOST,
-                                base.x,
-                                base.y,
-                                base.w,
-                                base.h,
-                                SWP_NOACTIVATE,
-                            );
-                        }
-                    }
-                    unsafe {
-                        let _ = SetWindowPos(
-                            hl_hwnd,
-                            HWND_TOPMOST,
-                            nx,
-                            ny,
-                            0,
-                            0,
-                            SWP_NOSIZE | SWP_NOACTIVATE,
+                        self.place_overlay_zorder(
+                            base.hwnd,
+                            base.x,
+                            base.y,
+                            base.w,
+                            base.h,
+                            SWP_NOACTIVATE,
                         );
                     }
+                    self.place_overlay_zorder(hl_hwnd, nx, ny, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
                 }
             }
         }
@@ -966,8 +992,12 @@ mod win_impl {
         buf
     }
 
-    pub fn run_alert_thread(rx: mpsc::Receiver<AlertCmd>, active: Arc<AtomicBool>) {
-        let Some(mut state) = AlertState::new() else {
+    pub fn run_alert_thread(
+        rx: mpsc::Receiver<AlertCmd>,
+        active: Arc<AtomicBool>,
+        main_hwnd: Arc<AtomicIsize>,
+    ) {
+        let Some(mut state) = AlertState::new(main_hwnd) else {
             return;
         };
         let border_interval = Duration::from_millis(33);

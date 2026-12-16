@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Bell, BellOff, ChevronDown, Pause, Play } from "lucide-react";
+import { Bell, BellOff, ChevronDown } from "lucide-react";
 import { api } from "../api";
+import { FluidOpacitySlider } from "./FluidOpacitySlider";
 import type { AlertSettingsPayload, EnvSnapshot } from "../types";
 
 export type AlertMode = "both" | "border" | "watermark" | "off";
@@ -95,6 +96,9 @@ export function AlertQuickControl({
 }: AlertQuickControlProps) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<AlertDraft>(() => snapshotToDraft(snapshot));
+  const [sliderMax, setSliderMax] = useState(() =>
+    Math.max(35, snapshot.alert_watermark_opacity)
+  );
   const popoverId = useId();
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -104,7 +108,6 @@ export function AlertQuickControl({
   const pendingRef = useRef<Required<AlertSettingsPayload> | null>(null);
   const unpersistedRef = useRef(false);
   const isDraggingRef = useRef(false);
-  const pointerCleanupRef = useRef<(() => void) | null>(null);
   const throttleTimerRef = useRef<number | null>(null);
   const commitTimerRef = useRef<number | null>(null);
   const unmountedRef = useRef(false);
@@ -173,10 +176,6 @@ export function AlertQuickControl({
   const flushPersist = useCallback(() => {
     clearTimers();
     isDraggingRef.current = false;
-    if (pointerCleanupRef.current) {
-      pointerCleanupRef.current();
-      pointerCleanupRef.current = null;
-    }
     if (!unpersistedRef.current) return;
     unpersistedRef.current = false;
     const cur = draftRef.current;
@@ -250,10 +249,6 @@ export function AlertQuickControl({
     return () => {
       unmountedRef.current = true;
       clearTimers();
-      if (pointerCleanupRef.current) {
-        pointerCleanupRef.current();
-        pointerCleanupRef.current = null;
-      }
       if (unpersistedRef.current) {
         unpersistedRef.current = false;
         void api.updateAlertSettings({
@@ -388,7 +383,14 @@ export function AlertQuickControl({
           aria-expanded={open}
           aria-haspopup="dialog"
           aria-controls={open ? popoverId : undefined}
-          onClick={() => (open ? closePopover() : setOpen(true))}
+          onClick={() => {
+            if (open) {
+              closePopover();
+            } else {
+              setSliderMax(Math.max(35, draftRef.current.watermark_opacity));
+              setOpen(true);
+            }
+          }}
           title="快速设置生产环境全屏警示方式"
           className={`pressable px-3 flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
             isActivelyWarning
@@ -425,7 +427,12 @@ export function AlertQuickControl({
               title={
                 snapshot.alert_muted
                   ? "立即恢复生产全屏警示"
-                  : "一键临时暂停本次警示（不改偏好）"
+                  : "临时静音本次生产全屏警示（不改偏好）"
+              }
+              aria-label={
+                snapshot.alert_muted
+                  ? "立即恢复生产全屏警示"
+                  : "临时静音本次生产全屏警示"
               }
               className={`pressable w-8 flex items-center justify-center cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                 isActivelyWarning
@@ -434,9 +441,9 @@ export function AlertQuickControl({
               }`}
             >
               {snapshot.alert_muted ? (
-                <Play className="w-3.5 h-3.5 fill-current" />
+                <Bell className="w-3.5 h-3.5" />
               ) : (
-                <Pause className="w-3.5 h-3.5" />
+                <BellOff className="w-3.5 h-3.5" />
               )}
             </button>
           </>
@@ -538,42 +545,21 @@ export function AlertQuickControl({
           {/* Watermark Fine-Tuning Box */}
           {draft.watermark_enabled && (
             <div className="rounded-lg bg-recessed border border-hairline px-3 py-2.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 text-[12px] text-ink-secondary">
-                <span className="shrink-0">水印透明度</span>
-                <div className="flex items-center gap-2 flex-1 max-w-[165px]">
-                  <input
-                    type="range"
-                    min={5}
-                    max={Math.max(35, draft.watermark_opacity)}
-                    step={1}
-                    value={draft.watermark_opacity}
-                    onPointerDown={() => {
-                      isDraggingRef.current = true;
-                      if (pointerCleanupRef.current) {
-                        pointerCleanupRef.current();
-                      }
-                      const onUp = () => {
-                        flushPersist();
-                      };
-                      window.addEventListener("pointerup", onUp, { once: true });
-                      window.addEventListener("pointercancel", onUp, { once: true });
-                      pointerCleanupRef.current = () => {
-                        window.removeEventListener("pointerup", onUp);
-                        window.removeEventListener("pointercancel", onUp);
-                      };
-                    }}
-                    onChange={(e) => handleOpacityChange(Number(e.target.value))}
-                    onPointerUp={flushPersist}
-                    onMouseUp={flushPersist}
-                    onKeyUp={flushPersist}
-                    onBlur={flushPersist}
-                    className="flex-1 accent-rose-500 cursor-pointer h-1.5"
-                  />
-                  <span className="font-mono-code tabular-nums text-[12px] text-rose-600 dark:text-rose-300 w-9 text-right shrink-0">
-                    {draft.watermark_opacity}%
-                  </span>
-                </div>
-              </div>
+              <FluidOpacitySlider
+                value={draft.watermark_opacity}
+                min={5}
+                max={sliderMax}
+                disabled={disabled}
+                onDragStateChange={(active) => {
+                  isDraggingRef.current = active;
+                }}
+                onChange={(next) => {
+                  handleOpacityChange(next);
+                }}
+                onCommit={() => {
+                  flushPersist();
+                }}
+              />
 
               <div className="flex items-center justify-between gap-2 text-[12px] text-ink-secondary">
                 <span

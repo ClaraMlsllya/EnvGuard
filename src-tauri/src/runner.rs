@@ -239,6 +239,7 @@ mod tests {
             dev_values: vec!["dev".into()],
             prod_values: vec!["prod".into()],
             post_switch_commands: vec![vec!["php".into(), "artisan".into(), "config:clear".into()]],
+            trusted_dev_hosts: vec![],
         };
         assert_eq!(
             build_commands(&project, "/usr/bin/php"),

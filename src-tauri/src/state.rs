@@ -52,6 +52,7 @@ pub struct EnvSnapshot {
     pub env_field: String,
     pub dev_db: String,
     pub prod_db: String,
+    pub trusted_dev_hosts: Vec<String>,
     pub has_password: bool,
     pub topmost: bool,
     pub close_action: String,
@@ -163,6 +164,8 @@ pub struct SettingsPayload {
     pub taskbar_density: Option<String>,
     #[serde(default)]
     pub taskbar_offset_x: Option<i32>,
+    #[serde(default)]
+    pub trusted_dev_hosts: Option<Vec<String>>,
 }
 
 fn default_settings_true() -> bool {
@@ -343,6 +346,7 @@ impl AppState {
                 env_field: "DB_DATABASE".to_string(),
                 dev_db: config::DEFAULT_DEV_DB.to_string(),
                 prod_db: config::DEFAULT_PROD_DB.to_string(),
+                trusted_dev_hosts: Vec::new(),
                 has_password: false,
                 topmost: true,
                 close_action: "exit".to_string(),
@@ -451,6 +455,7 @@ impl AppState {
             env_field: cfg.project.env_field.clone(),
             dev_db: cfg.project.primary_dev(),
             prod_db: cfg.project.primary_prod(),
+            trusted_dev_hosts: cfg.project.trusted_dev_hosts.clone(),
             has_password: cfg.has_password(),
             topmost: cfg.window.topmost,
             close_action: cfg.close_action.clone(),

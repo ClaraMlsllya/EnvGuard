@@ -118,6 +118,11 @@ export function ConfirmModal({
                 {data.targetDb}
               </span>
             </div>
+            {data.mode === "switch" && (
+              <p className="text-[11px] text-ink-muted leading-snug">
+                仅修改 <code className="font-mono-code text-ink-secondary">DB_DATABASE</code>，将保留当前 <code className="font-mono-code text-ink-secondary">APP_ENV</code> 与 <code className="font-mono-code text-ink-secondary">APP_DEBUG</code>。
+              </p>
+            )}
           </div>
 
           {/* Password Input */}

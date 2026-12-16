@@ -786,6 +786,10 @@ pub fn run() {
             }
 
             if let Some(main_win) = handle.get_webview_window("main") {
+                #[cfg(target_os = "windows")]
+                if let Ok(hwnd) = main_win.hwnd() {
+                    state.alert.set_main_hwnd(hwnd.0 as isize);
+                }
                 let _ = main_win.set_always_on_top(topmost);
                 if let Some((x, y)) = saved_pos {
                     let mon = monitor_work_area_for_point(x + 200, y + 180);
@@ -949,6 +953,7 @@ pub fn run() {
             commands::get_initial_state,
             commands::detect_laravel_projects,
             commands::save_settings,
+            commands::cmd_trust_dev_host,
             commands::cmd_prepare_switch,
             commands::cmd_execute_switch,
             commands::cmd_run_config_clear,

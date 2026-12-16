@@ -42,6 +42,7 @@ export interface EnvSnapshot {
   env_field: string;
   dev_db: string;
   prod_db: string;
+  trusted_dev_hosts: string[];
   has_password: boolean;
   topmost: boolean;
   close_action: "exit" | "minimize" | string;
@@ -127,6 +128,7 @@ export interface SettingsPayload {
   taskbar_position?: TaskbarPosition;
   taskbar_density?: TaskbarDensity;
   taskbar_offset_x?: number;
+  trusted_dev_hosts?: string[];
 }
 
 export interface SwitchPreview {

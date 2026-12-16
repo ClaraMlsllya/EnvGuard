@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   FolderSearch,
+  Keyboard,
   LayoutPanelTop,
   Monitor,
   Moon,
@@ -14,6 +15,7 @@ import {
   Search,
   Settings,
   Sun,
+  Terminal,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -63,6 +65,60 @@ function normalizeWidgetMode(
   return enabled === false ? "none" : "taskbar";
 }
 
+const MODIFIER_KEYS = new Set([
+  "Control",
+  "Shift",
+  "Alt",
+  "Meta",
+  "AltGraph",
+  "OS",
+]);
+
+const SPECIAL_CODE_MAP: Record<string, string> = {
+  Space: "Space",
+  Tab: "Tab",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  Insert: "Insert",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  Minus: "Minus",
+  Equal: "Equal",
+  BracketLeft: "BracketLeft",
+  BracketRight: "BracketRight",
+  Backslash: "Backslash",
+  Semicolon: "Semicolon",
+  Quote: "Quote",
+  Comma: "Comma",
+  Period: "Period",
+  Slash: "Slash",
+  Backquote: "Backquote",
+};
+
+function mapEventCodeToShortcutKey(code: string): string | null {
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code;
+  return SPECIAL_CODE_MAP[code] ?? null;
+}
+
+function sameProjectPath(a: string, b: string): boolean {
+  const norm = (raw: string) => {
+    let s = raw.trim().replace(/\//g, "\\");
+    while (s.length > 1 && s.endsWith("\\") && !s.endsWith(":\\")) {
+      s = s.slice(0, -1);
+    }
+    return s.toLowerCase();
+  };
+  const na = norm(a);
+  const nb = norm(b);
+  return na.length > 0 && na === nb;
+}
+
 export function SettingsDrawer({
   open,
   firstRun,
@@ -78,6 +134,8 @@ export function SettingsDrawer({
   const [projectPath, setProjectPath] = useState("");
   const [devDb, setDevDb] = useState("app_dev");
   const [prodDb, setProdDb] = useState("app_prod");
+  const [trustedDevHosts, setTrustedDevHosts] = useState<string[]>([]);
+  const trustedHostsDirtyRef = useRef(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
@@ -88,6 +146,10 @@ export function SettingsDrawer({
   const [autoCheckUpdates, setAutoCheckUpdates] = useState(true);
   const [autostart, setAutostart] = useState(false);
   const [globalShortcut, setGlobalShortcut] = useState("Alt+Shift+E");
+  const [shortcutRecording, setShortcutRecording] = useState(false);
+  const [shortcutHint, setShortcutHint] = useState("");
+  const shortcutRecordingRef = useRef(false);
+  shortcutRecordingRef.current = shortcutRecording;
   const [pollMs, setPollMs] = useState(500);
   const [phpBin, setPhpBin] = useState("php");
 
@@ -228,6 +290,8 @@ export function SettingsDrawer({
       setProjectPath(snapshot.project_path || "");
       setDevDb(snapshot.dev_db || "app_dev");
       setProdDb(snapshot.prod_db || "app_prod");
+      setTrustedDevHosts(snapshot.trusted_dev_hosts ?? []);
+      trustedHostsDirtyRef.current = false;
       setCurrentPassword("");
       setPassword("");
       setPasswordConfirm("");
@@ -240,6 +304,8 @@ export function SettingsDrawer({
       setAutoCheckUpdates(snapshot.auto_check_updates ?? true);
       setAutostart(snapshot.autostart);
       setGlobalShortcut(snapshot.global_shortcut ?? "Alt+Shift+E");
+      setShortcutRecording(false);
+      setShortcutHint("");
       setPollMs(snapshot.poll_ms || 500);
       setPhpBin(snapshot.php_bin || "php");
 
@@ -276,8 +342,14 @@ export function SettingsDrawer({
   }, [open, snapshot, revertTaskbarPreviewIfDirty, onPreviewTheme]);
 
   useEffect(() => {
+    if (!open || trustedHostsDirtyRef.current) return;
+    setTrustedDevHosts(snapshot.trusted_dev_hosts ?? []);
+  }, [open, snapshot.trusted_dev_hosts]);
+
+  useEffect(() => {
     if (!open || firstRun || escapeDisabled) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || shortcutRecordingRef.current) return;
       if (e.key === "Escape" && !saving) handleCancel();
     };
     window.addEventListener("keydown", onKey);
@@ -373,6 +445,9 @@ export function SettingsDrawer({
         taskbar_position: taskbarPosition,
         taskbar_density: taskbarDensity,
         taskbar_offset_x: Math.max(-600, Math.min(600, taskbarOffsetX)),
+        ...(sameProjectPath(projectPath, snapshot.project_path)
+          ? { trusted_dev_hosts: trustedDevHosts }
+          : {}),
       });
       taskbarPreviewDirtyRef.current = false;
       onSaved(updated);
@@ -461,7 +536,7 @@ export function SettingsDrawer({
               </button>
             </div>
 
-            {detectMsg && (
+            {detectMsg && !(detectOk && candidates.length === 1) && (
               <div
                 className={`text-[12px] ${
                   detectOk
@@ -517,29 +592,68 @@ export function SettingsDrawer({
           </section>
 
           {/* Section 2: DB Names */}
-          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-medium text-emerald-700 dark:text-emerald-300/90">
-                开发库名 (DB_DATABASE)
-              </label>
-              <input
-                type="text"
-                value={devDb}
-                onChange={(e) => setDevDb(e.target.value)}
-                className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[12px] text-ink"
-              />
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-medium text-emerald-700 dark:text-emerald-300/90">
+                  开发库名 (DB_DATABASE)
+                </label>
+                <input
+                  type="text"
+                  value={devDb}
+                  onChange={(e) => setDevDb(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-emerald-500 dark:focus:border-emerald-400/60 focus:outline-none font-mono-code text-[12px] text-ink"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[12px] font-medium text-rose-700 dark:text-rose-300">
+                  生产库名 (DB_DATABASE)
+                </label>
+                <input
+                  type="text"
+                  value={prodDb}
+                  onChange={(e) => setProdDb(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400/60 focus:outline-none font-mono-code text-[12px] text-ink"
+                />
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-medium text-rose-700 dark:text-rose-300">
-                生产库名 (DB_DATABASE)
-              </label>
-              <input
-                type="text"
-                value={prodDb}
-                onChange={(e) => setProdDb(e.target.value)}
-                className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong focus:border-rose-500 dark:focus:border-rose-400/60 focus:outline-none font-mono-code text-[12px] text-ink"
-              />
-            </div>
+
+            {trustedDevHosts.length > 0 &&
+              sameProjectPath(projectPath, snapshot.project_path) && (
+                <div className="pt-2.5 border-t border-hairline space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
+                    <span className="text-ink-secondary">
+                      已信任的远程开发主机（不触发混配告警）
+                    </span>
+                    <span className="text-[11px] text-ink-muted tabular-nums">
+                      {trustedDevHosts.length} 项
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {trustedDevHosts.map((host) => (
+                      <span
+                        key={host}
+                        className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded-md bg-recessed border border-hairline font-mono-code text-[11px] text-ink-secondary"
+                      >
+                        <span>{host}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            trustedHostsDirtyRef.current = true;
+                            setTrustedDevHosts((prev) =>
+                              prev.filter((item) => item !== host)
+                            );
+                          }}
+                          title={`移除信任主机 ${host}`}
+                          className="h-4 w-4 rounded flex items-center justify-center text-ink-muted hover:text-rose-600 hover:bg-rose-500/12 cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
           </section>
 
           {/* Section 3: Switch Password */}
@@ -854,60 +968,46 @@ export function SettingsDrawer({
             )}
           </section>
 
-          {/* Section 5: Behavior & Advanced */}
+          {/* Section 5: Window & Global Shortcut */}
           <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label className="text-[12px] text-ink-secondary">
-                  关闭按钮行为
-                </label>
-                <select
-                  value={closeAction}
-                  onChange={(e) =>
-                    setCloseAction(
-                      e.target.value === "minimize" ? "minimize" : "exit"
-                    )
-                  }
-                  className="w-full h-9 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[12px] text-ink focus:outline-none"
-                >
-                  <option value="exit">彻底退出</option>
-                  <option value="minimize">收起到任务栏 / 托盘</option>
-                </select>
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-[12px] text-ink-secondary">
-                  WSL/轮询周期 (ms)
-                </label>
-                <input
-                  type="number"
-                  min={100}
-                  max={5000}
-                  step={50}
-                  value={pollMs}
-                  onChange={(e) => setPollMs(Number(e.target.value))}
-                  className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code tabular-nums text-ink focus:outline-none"
-                />
-              </div>
+            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+              <Keyboard className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>窗口与快捷键</span>
             </div>
 
             <div className="space-y-1.5">
               <label className="text-[12px] text-ink-secondary">
-                PHP 可执行文件（WSL 路径将自动通过 wsl.exe 执行）
+                关闭按钮行为
               </label>
-              <input
-                type="text"
-                value={phpBin}
-                onChange={(e) => setPhpBin(e.target.value)}
-                className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code text-ink focus:outline-none"
-              />
+              <select
+                value={closeAction}
+                onChange={(e) =>
+                  setCloseAction(
+                    e.target.value === "minimize" ? "minimize" : "exit"
+                  )
+                }
+                className="w-full h-9 px-2.5 rounded-lg bg-recessed border border-hairline-strong text-[12px] text-ink focus:outline-none"
+              >
+                <option value="exit">彻底退出</option>
+                <option value="minimize">收起到任务栏 / 托盘</option>
+              </select>
             </div>
 
-            <div className="space-y-1.5 pt-2 border-t border-hairline">
-              <div className="flex items-center justify-between">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <label className="text-[12px] text-ink-secondary">
-                  全局呼出 / 收起快捷键（留空关闭）
+                  全局呼出 / 收起快捷键
                 </label>
-                {snapshot.shortcut_error ? (
+                {shortcutRecording ? (
+                  <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                    请直接按下组合键（Esc 取消）
+                  </span>
+                ) : globalShortcut.trim() !==
+                  (snapshot.global_shortcut ?? "").trim() ? (
+                  <span className="text-[11px] text-ink-muted">
+                    待保存生效
+                  </span>
+                ) : snapshot.shortcut_error ? (
                   <span
                     className="text-[11px] text-amber-700 dark:text-amber-300 truncate max-w-[200px]"
                     title={snapshot.shortcut_error}
@@ -920,32 +1020,112 @@ export function SettingsDrawer({
                   </span>
                 ) : null}
               </div>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={globalShortcut}
-                  onChange={(e) => setGlobalShortcut(e.target.value)}
-                  placeholder="例如 Alt+Shift+E"
-                  className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code text-ink placeholder:text-ink-subtle focus:outline-none"
-                />
+
+              <input
+                type="text"
+                readOnly
+                value={globalShortcut}
+                onFocus={() => {
+                  setShortcutRecording(true);
+                  setShortcutHint("");
+                }}
+                onBlur={() => {
+                  setShortcutRecording(false);
+                  setShortcutHint("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Tab" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setShortcutRecording(false);
+                    setShortcutHint("");
+                    e.currentTarget.blur();
+                    return;
+                  }
+                  if (
+                    (e.key === "Backspace" || e.key === "Delete") &&
+                    !e.ctrlKey &&
+                    !e.altKey &&
+                    !e.shiftKey &&
+                    !e.metaKey
+                  ) {
+                    e.preventDefault();
+                    setGlobalShortcut("");
+                    setShortcutHint("");
+                    return;
+                  }
+                  if (MODIFIER_KEYS.has(e.key)) {
+                    e.preventDefault();
+                    return;
+                  }
+                  e.preventDefault();
+                  const key = mapEventCodeToShortcutKey(e.code);
+                  if (!key) {
+                    setShortcutHint("暂不支持此按键，请使用字母、数字或 F1-F12");
+                    return;
+                  }
+                  const hasPrimaryModifier =
+                    e.ctrlKey || e.altKey || e.metaKey;
+                  const isFnKey = /^F([1-9]|1[0-2])$/.test(key);
+                  if (!hasPrimaryModifier && !isFnKey) {
+                    setShortcutHint("请搭配 Ctrl / Alt / Win 组合键使用");
+                    return;
+                  }
+                  const parts: string[] = [];
+                  if (e.ctrlKey) parts.push("Ctrl");
+                  if (e.altKey) parts.push("Alt");
+                  if (e.shiftKey) parts.push("Shift");
+                  if (e.metaKey) parts.push("Super");
+                  parts.push(key);
+                  setGlobalShortcut(parts.join("+"));
+                  setShortcutHint("");
+                  setShortcutRecording(false);
+                  e.currentTarget.blur();
+                }}
+                placeholder={
+                  shortcutRecording
+                    ? "请按下组合键（如 Alt+Shift+E），Backspace 清空"
+                    : "点击此处按下组合键录制（留空关闭）"
+                }
+                className={`w-full h-9 px-3 rounded-lg bg-recessed border text-[12px] font-mono-code text-ink placeholder:text-ink-subtle focus:outline-none cursor-pointer transition-colors ${
+                  shortcutRecording
+                    ? "border-emerald-500 ring-2 ring-emerald-500/20 dark:border-emerald-400 dark:ring-emerald-400/20"
+                    : "border-hairline-strong hover:border-ink-subtle"
+                }`}
+              />
+
+              {shortcutHint && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                  {shortcutHint}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-ink-subtle">快捷预设：</span>
                 {["Alt+Shift+E", "Ctrl+Alt+E", ""].map((preset) => (
                   <button
                     key={preset || "off"}
                     type="button"
-                    onClick={() => setGlobalShortcut(preset)}
-                    className={`pressable h-9 px-2.5 rounded-lg text-[11px] border cursor-pointer shrink-0 ${
+                    onClick={() => {
+                      setGlobalShortcut(preset);
+                      setShortcutHint("");
+                    }}
+                    className={`pressable h-6 px-2 rounded-md text-[11px] border cursor-pointer shrink-0 ${
                       globalShortcut.trim() === preset
                         ? "bg-emerald-50 border-emerald-400 text-emerald-700 font-medium dark:bg-emerald-500/18 dark:border-emerald-400/45 dark:text-emerald-300"
                         : "bg-recessed border-hairline text-ink-secondary hover:text-ink hover:bg-hover"
                     }`}
                   >
-                    {preset || "关闭"}
+                    {preset || "清空"}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-y-2.5 pt-1">
+            <div className="space-y-2 pt-2 border-t border-hairline">
               <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer">
                 <input
                   type="checkbox"
@@ -964,7 +1144,51 @@ export function SettingsDrawer({
                 />
                 <span>切换后自动收起到任务栏</span>
               </label>
-              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer col-span-2">
+            </div>
+          </section>
+
+          {/* Section 6: Runtime Environment & Updates */}
+          <section className="rounded-xl bg-surface border border-transparent shadow-card dark:border-hairline p-3.5 space-y-3">
+            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-ink">
+              <Terminal className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>运行环境与更新</span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label className="text-[12px] text-ink-secondary">
+                  WSL 轮询周期 (ms)
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  max={5000}
+                  step={50}
+                  value={pollMs}
+                  onChange={(e) => setPollMs(Number(e.target.value))}
+                  className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code tabular-nums text-ink focus:outline-none"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[12px] text-ink-secondary">
+                  PHP 可执行文件
+                </label>
+                <input
+                  type="text"
+                  value={phpBin}
+                  onChange={(e) => setPhpBin(e.target.value)}
+                  title="WSL 路径将自动通过 wsl.exe 执行"
+                  placeholder="php"
+                  className="w-full h-9 px-3 rounded-lg bg-recessed border border-hairline-strong text-[12px] font-mono-code text-ink focus:outline-none"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-ink-subtle -mt-1">
+              WSL 路径项目将自动通过 wsl.exe 调用 PHP 执行清缓存。
+            </p>
+
+            <div className="space-y-2 pt-2 border-t border-hairline">
+              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer">
                 <input
                   type="checkbox"
                   checked={autostart}
@@ -973,7 +1197,7 @@ export function SettingsDrawer({
                 />
                 <span>开机自动启动 EnvGuard（随 Windows 登录启动）</span>
               </label>
-              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer col-span-2">
+              <label className="flex items-center gap-2 text-[12px] text-ink-secondary cursor-pointer">
                 <input
                   type="checkbox"
                   checked={autoCheckUpdates}

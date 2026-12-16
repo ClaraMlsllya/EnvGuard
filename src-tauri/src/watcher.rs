@@ -105,10 +105,7 @@ pub fn evaluate_once(config: &AppConfig) -> PollOutcome {
         .is_file();
 
     let eval = classify(parsed.env.as_ref().unwrap(), &config.project, config_cached);
-    let mut warnings = eval.warnings;
-    if eval.level == EnvLevel::Prod {
-        warnings.insert(0, "⚠ 生产环境 · 请谨慎操作".to_string());
-    }
+    let warnings = eval.warnings;
     let db_display = display_value(Some(&eval.value));
 
     PollOutcome {

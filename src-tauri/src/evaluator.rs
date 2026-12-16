@@ -550,8 +550,18 @@ fn value_set(values: &[String]) -> HashSet<String> {
         .collect()
 }
 
+fn normalize_host_for_match(host: &str) -> String {
+    let trimmed = host.trim();
+    trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed)
+        .trim()
+        .to_lowercase()
+}
+
 fn is_local_db_host(host: &str) -> bool {
-    let h = host.trim().to_lowercase();
+    let h = normalize_host_for_match(host);
     if h.is_empty() {
         return true;
     }
@@ -573,6 +583,20 @@ fn is_local_db_host(host: &str) -> bool {
         || h.ends_with(".test")
 }
 
+fn sanitize_host_value(raw: &str) -> Option<String> {
+    let v = normalize(Some(raw));
+    if v.is_empty() {
+        return None;
+    }
+    let clean = v.replace('\r', "\\r").replace('\n', "\\n");
+    if clean.chars().count() > 255 {
+        let truncated: String = clean.chars().take(254).collect();
+        Some(format!("{}…", truncated))
+    } else {
+        Some(clean)
+    }
+}
+
 fn extract_meta_preview(env: &HashMap<String, String>) -> EnvMetaPreview {
     let pick = |key: &str| -> Option<String> {
         let v = normalize(env.get(key).map(String::as_str));
@@ -585,17 +609,33 @@ fn extract_meta_preview(env: &HashMap<String, String>) -> EnvMetaPreview {
     EnvMetaPreview {
         app_env: pick("APP_ENV"),
         app_debug: pick("APP_DEBUG"),
-        db_host: pick("DB_HOST"),
+        // Preserve full RFC hostname (up to 255 chars) without 64-char ellipsis truncation so
+        // risk evaluation, trusted_dev_hosts matching, and copy-host all use the exact host.
+        db_host: env.get("DB_HOST").and_then(|s| sanitize_host_value(s)),
         db_port: pick("DB_PORT"),
     }
 }
 
-pub fn detect_risk_warnings(level: EnvLevel, meta: &EnvMetaPreview) -> Vec<String> {
+fn is_trusted_dev_host(host: &str, trusted_dev_hosts: &[String]) -> bool {
+    let h = normalize_host_for_match(host);
+    if h.is_empty() {
+        return false;
+    }
+    trusted_dev_hosts
+        .iter()
+        .any(|t| normalize_host_for_match(t) == h)
+}
+
+pub fn detect_risk_warnings(
+    level: EnvLevel,
+    meta: &EnvMetaPreview,
+    trusted_dev_hosts: &[String],
+) -> Vec<String> {
     let mut risks = Vec::new();
     match level {
         EnvLevel::Dev => {
             if let Some(ref host) = meta.db_host {
-                if !is_local_db_host(host) {
+                if !is_local_db_host(host) && !is_trusted_dev_host(host, trusted_dev_hosts) {
                     risks.push(format!(
                         "⚠ 高危混配：开发库名但 DB_HOST 指向远程地址 ({})",
                         host
@@ -667,7 +707,7 @@ pub fn classify(
         (EnvLevel::Unknown, "未识别环境".to_string())
     };
 
-    let risk_warnings = detect_risk_warnings(level, &meta);
+    let risk_warnings = detect_risk_warnings(level, &meta, &project.trusted_dev_hosts);
 
     EvalResult {
         level,
@@ -691,6 +731,7 @@ mod tests {
             dev_values: vec!["app_dev".into()],
             prod_values: vec!["app_prod".into()],
             post_switch_commands: vec![],
+            trusted_dev_hosts: vec![],
         }
     }
 
@@ -897,5 +938,70 @@ mod tests {
         assert_eq!(res.level, EnvLevel::Prod);
         assert!(res.risk_warnings.iter().any(|w| w.contains("APP_DEBUG=true")));
         assert!(res.risk_warnings.iter().any(|w| w.contains("APP_ENV=local")));
+    }
+
+    #[test]
+    fn test_trusted_dev_host_suppresses_remote_host_warning_only() {
+        let mut proj = sample_project();
+        proj.trusted_dev_hosts = vec!["100.64.0.2".into()];
+
+        let mut dev_map = HashMap::new();
+        dev_map.insert("DB_DATABASE".into(), "app_dev".into());
+        dev_map.insert("DB_HOST".into(), "100.64.0.2".into());
+        dev_map.insert("APP_ENV".into(), "local".into());
+        let clean = classify(&dev_map, &proj, false);
+        assert!(clean.risk_warnings.is_empty());
+
+        // APP_ENV=production in dev must STILL warn even when host is trusted
+        dev_map.insert("APP_ENV".into(), "production".into());
+        let env_conflict = classify(&dev_map, &proj, false);
+        assert_eq!(env_conflict.risk_warnings.len(), 1);
+        assert!(env_conflict.risk_warnings[0].contains("APP_ENV=production"));
+
+        // Prod APP_DEBUG=true must NEVER be suppressed by trusted_dev_hosts
+        let mut prod_map = HashMap::new();
+        prod_map.insert("DB_DATABASE".into(), "app_prod".into());
+        prod_map.insert("DB_HOST".into(), "100.64.0.2".into());
+        prod_map.insert("APP_DEBUG".into(), "true".into());
+        let prod_res = classify(&prod_map, &proj, false);
+        assert!(prod_res.risk_warnings.iter().any(|w| w.contains("APP_DEBUG=true")));
+    }
+
+    #[test]
+    fn test_long_rds_hostname_and_bracketed_ipv6_host_matching() {
+        let long_host =
+            "dev-cluster-instance-01.c9akciq32apm.ap-northeast-1.rds.amazonaws.com.internal";
+        assert!(long_host.len() > MAX_DISPLAY_CHARS);
+
+        let mut proj = sample_project();
+        let mut map = HashMap::new();
+        map.insert("DB_DATABASE".into(), "app_dev".into());
+        map.insert("DB_HOST".into(), long_host.into());
+        map.insert("APP_ENV".into(), "local".into());
+
+        // Untrusted long host preserves exact full hostname without 64-char truncation
+        let untrusted = classify(&map, &proj, false);
+        assert_eq!(untrusted.meta.db_host.as_deref(), Some(long_host));
+        assert_eq!(untrusted.risk_warnings.len(), 1);
+
+        // Trusting the exact long host suppresses the warning; a different suffix must still warn
+        proj.trusted_dev_hosts = vec![long_host.into()];
+        let trusted = classify(&map, &proj, false);
+        assert!(trusted.risk_warnings.is_empty());
+
+        let other_long_host =
+            "dev-cluster-instance-01.c9akciq32apm.ap-northeast-1.rds.amazonaws.com.prod";
+        map.insert("DB_HOST".into(), other_long_host.into());
+        let other = classify(&map, &proj, false);
+        assert_eq!(other.risk_warnings.len(), 1);
+
+        // Bracketed IPv6 loopback `[::1]` is recognized as local
+        map.insert("DB_HOST".into(), "[::1]".into());
+        assert!(classify(&map, &proj, false).risk_warnings.is_empty());
+
+        // Bracketed remote IPv6 matches unbracketed trusted host
+        proj.trusted_dev_hosts = vec!["fd00::1".into()];
+        map.insert("DB_HOST".into(), "[FD00::1]".into());
+        assert!(classify(&map, &proj, false).risk_warnings.is_empty());
     }
 }

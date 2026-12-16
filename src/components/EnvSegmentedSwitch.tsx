@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Lock } from "lucide-react";
+import { Lock, ShieldAlert } from "lucide-react";
 import type { EnvLevel } from "../types";
 
 interface EnvSegmentedSwitchProps {
@@ -8,6 +8,7 @@ interface EnvSegmentedSwitchProps {
   prodDb: string;
   devPlaceholder?: string;
   prodPlaceholder?: string;
+  hasRiskWarning?: boolean;
   disabled?: boolean;
   onSelect: (target: "dev" | "prod") => void;
   onDragStateChange?: (dragging: boolean) => void;
@@ -21,6 +22,7 @@ export function EnvSegmentedSwitch({
   prodDb,
   devPlaceholder = "—",
   prodPlaceholder = "—",
+  hasRiskWarning = false,
   disabled = false,
   onSelect,
   onDragStateChange,
@@ -279,8 +281,10 @@ export function EnvSegmentedSwitch({
           <span
             className={`w-[7px] h-[7px] rounded-full shrink-0 transition-colors duration-150 ${
               visualDev
-                ? "bg-emerald-200 shadow-[0_0_6px_rgba(255,255,255,0.65)]"
-                : `bg-ink-subtle/60 ${!disabled ? "group-hover:bg-emerald-500/70" : ""}`
+                ? hasRiskWarning
+                  ? "bg-amber-300 ring-2 ring-white/95 shadow-[0_0_8px_rgba(251,191,36,0.95)]"
+                  : "bg-white shadow-[0_0_6px_rgba(255,255,255,0.8)]"
+                : `bg-ink-subtle/70 ${!disabled ? "group-hover:bg-emerald-500/75" : ""}`
             }`}
           />
           <span>开发环境</span>
@@ -290,7 +294,7 @@ export function EnvSegmentedSwitch({
           className={`mt-1 h-[20px] px-2 max-w-full inline-flex items-center rounded-full font-mono-code text-[11px] leading-none transition-colors duration-150 ${
             visualDev
               ? "bg-slate-950/24 dark:bg-black/30 text-white/95"
-              : `bg-transparent text-ink-subtle ${!disabled ? "group-hover:text-ink-secondary" : ""}`
+              : `bg-transparent text-ink-muted ${!disabled ? "group-hover:text-ink-secondary" : ""}`
           }`}
         >
           <span className="truncate">{devDb || devPlaceholder}</span>
@@ -325,13 +329,15 @@ export function EnvSegmentedSwitch({
               : `font-medium text-ink-muted ${!disabled ? "group-hover:text-ink" : ""}`
           }`}
         >
-          <Lock
-            className={`w-3.5 h-3.5 shrink-0 ${
-              visualProd
-                ? "text-white/95"
-                : `opacity-80 ${!disabled ? "group-hover:opacity-100" : ""}`
-            }`}
-          />
+          {visualProd ? (
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-white/95" />
+          ) : (
+            <Lock
+              className={`w-3.5 h-3.5 shrink-0 opacity-80 ${
+                !disabled ? "group-hover:opacity-100" : ""
+              }`}
+            />
+          )}
           <span>生产环境</span>
         </span>
         <span
@@ -339,7 +345,7 @@ export function EnvSegmentedSwitch({
           className={`mt-1 h-[20px] px-2 max-w-full inline-flex items-center rounded-full font-mono-code text-[11px] leading-none transition-colors duration-150 ${
             visualProd
               ? "bg-slate-950/26 dark:bg-black/32 text-white/95"
-              : `bg-transparent text-ink-subtle ${!disabled ? "group-hover:text-ink-secondary" : ""}`
+              : `bg-transparent text-ink-muted ${!disabled ? "group-hover:text-ink-secondary" : ""}`
           }`}
         >
           <span className="truncate">{prodDb || prodPlaceholder}</span>

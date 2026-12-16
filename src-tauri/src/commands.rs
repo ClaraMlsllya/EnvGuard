@@ -4,8 +4,8 @@ use crate::backup::{
     CreateBackupResult, RollbackPreparation, RollbackResult,
 };
 use crate::config::{
-    default_config, find_laravel_roots, save_config, set_switch_password, verify_switch_password,
-    AppConfig,
+    default_config, find_laravel_roots, normalize_trusted_host, normalize_trusted_hosts,
+    same_project_path, save_config, set_switch_password, verify_switch_password, AppConfig,
 };
 use crate::env_io::{backup_folder_for_project, read_bytes};
 use crate::evaluator::{display_value, normalize, parse_env, EnvLevel};
@@ -360,10 +360,19 @@ pub async fn save_settings(
             if payload.taskbar_offset_x.is_none() {
                 next_cfg.taskbar_offset_x = prev.taskbar_offset_x;
             }
+            if let Some(ref hosts) = payload.trusted_dev_hosts {
+                next_cfg.project.trusted_dev_hosts = normalize_trusted_hosts(hosts);
+            } else if same_project_path(&prev.project.path, &next_cfg.project.path) {
+                next_cfg.project.trusted_dev_hosts = prev.project.trusted_dev_hosts.clone();
+            } else {
+                next_cfg.project.trusted_dev_hosts = Vec::new();
+            }
+        } else if let Some(ref hosts) = payload.trusted_dev_hosts {
+            next_cfg.project.trusted_dev_hosts = normalize_trusted_hosts(hosts);
         }
         g.config
             .as_ref()
-            .map(|c| c.project.path == next_cfg.project.path)
+            .map(|c| same_project_path(&c.project.path, &next_cfg.project.path))
             .unwrap_or(false)
     };
 
@@ -403,6 +412,91 @@ pub async fn save_settings(
     } else {
         emit_toast(&app, "配置已保存", "success");
     }
+    Ok(state.build_snapshot())
+}
+
+#[tauri::command]
+pub async fn cmd_trust_dev_host(
+    app: AppHandle,
+    state: State<'_, Arc<AppState>>,
+    host: String,
+) -> Result<EnvSnapshot, String> {
+    let norm = normalize_trusted_host(&host).ok_or_else(|| "无效的主机地址".to_string())?;
+    let state_bg = Arc::clone(state.inner());
+    let norm_bg = norm.clone();
+    let (still_current, changed) =
+        tokio::task::spawn_blocking(move || -> Result<(bool, bool), String> {
+            let _cfg_io = state_bg.config_io_lock.lock().unwrap();
+            let (mut cfg, cfg_gen) = {
+                let g = state_bg.inner.lock().unwrap();
+                let cfg = g.config.clone().ok_or_else(|| "尚未配置项目".to_string())?;
+                (cfg, g.config_gen)
+            };
+            let (next_cfg, next_gen, changed) = if !cfg
+                .project
+                .trusted_dev_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(&norm_bg))
+            {
+                if cfg.project.trusted_dev_hosts.len() >= 64 {
+                    return Err("信任主机数量已达上限（64 个），请先在设置中移除旧项".to_string());
+                }
+                cfg.project.trusted_dev_hosts.push(norm_bg.clone());
+                let updated_hosts = normalize_trusted_hosts(&cfg.project.trusted_dev_hosts);
+                cfg.project.trusted_dev_hosts = updated_hosts.clone();
+                save_config(&cfg, None).map_err(|e| format!("保存信任主机失败：{}", e))?;
+                let mut g = state_bg.inner.lock().unwrap();
+                if g.config_gen == cfg_gen {
+                    if let Some(handle) = g.watcher_handle.take() {
+                        handle.abort();
+                    }
+                    g.watcher_force_tx = None;
+                    g.config_gen = g.config_gen.wrapping_add(1);
+                    // Mutate only `trusted_dev_hosts` in place to avoid clobbering concurrent window/mute edits.
+                    if let Some(ref mut live_cfg) = g.config {
+                        live_cfg.project.trusted_dev_hosts = updated_hosts;
+                        (live_cfg.clone(), g.config_gen, true)
+                    } else {
+                        (cfg, g.config_gen, false)
+                    }
+                } else {
+                    (cfg, cfg_gen, false)
+                }
+            } else {
+                (cfg, cfg_gen, false)
+            };
+
+            let outcome = evaluate_once(&next_cfg);
+            let (still_current, persist_cfg) = {
+                let mut g = state_bg.inner.lock().unwrap();
+                if g.config_gen == next_gen {
+                    let persist_cfg = g.apply_poll_outcome(outcome);
+                    (true, persist_cfg)
+                } else {
+                    (false, None)
+                }
+            };
+            if let Some(cfg_save) = persist_cfg {
+                let _ = save_config(&cfg_save, None);
+            }
+            Ok((still_current, changed))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+    if still_current {
+        if changed {
+            restart_watcher(&app);
+        } else {
+            trigger_watcher_refresh(&app);
+        }
+    }
+    sync_side_effects_and_emit(&app);
+    emit_toast(
+        &app,
+        format!("已信任 {}（可在设置中移除）", norm),
+        "success",
+    );
     Ok(state.build_snapshot())
 }
 

@@ -22,6 +22,8 @@ export const api = {
     invoke<DetectResponse>("detect_laravel_projects", { path }),
   saveSettings: (payload: SettingsPayload) =>
     invoke<EnvSnapshot>("save_settings", { payload }),
+  trustDevHost: (host: string) =>
+    invoke<EnvSnapshot>("cmd_trust_dev_host", { host }),
   prepareSwitch: (targetKind: "dev" | "prod") =>
     invoke<SwitchPreparation>("cmd_prepare_switch", { targetKind }),
   executeSwitch: (
